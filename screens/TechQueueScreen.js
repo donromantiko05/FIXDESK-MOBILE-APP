@@ -36,10 +36,18 @@ export default function TechQueueScreen({ navigation }) {
     (ticket.assignedTo === techId || (techName && ticket.assignedTechnician === techName)) &&
     ['accepted', 'in_progress', 'parts_ordered', 'on_hold'].includes(ticket.status)
   ) || null, [tickets, techId, techName]);
-  const upNextJobs = useMemo(() => tickets.filter((ticket) =>
-    ['evaluating', 'unassigned', 'assigned'].includes(ticket.status) &&
-    (!ticket.assignedTo || ticket.assignedTo === techId)
-  ), [tickets, techId]);
+  const upNextJobs = useMemo(() => {
+    const seen = new Set();
+    return tickets.filter((ticket) => {
+      const matchStatus = ['evaluating', 'unassigned', 'assigned'].includes(ticket.status);
+      const matchTech = !ticket.assignedTo || ticket.assignedTo === techId;
+      if (!matchStatus || !matchTech) return false;
+      const key = ticket.id || ticket.code;
+      if (seen.has(key)) return false;
+      seen.add(key);
+      return true;
+    });
+  }, [tickets, techId]);
 
   const stats = [
     { label: 'Available Tickets', value: upNextJobs.length },
@@ -50,6 +58,7 @@ export default function TechQueueScreen({ navigation }) {
 
   const handleMarkCompleted = (job) => {
     navigation.navigate('TechStatus', {
+      ticketId: job.id,
       ticketCode: job.code,
       ticketTitle: job.title,
       defaultStatus: 'Completed',
@@ -188,7 +197,7 @@ export default function TechQueueScreen({ navigation }) {
 
           {upNextJobs.map((job, index) => (
             <TouchableOpacity
-              key={job.code}
+              key={job.id || job.code || index}
               style={styles.upNextCard}
               onPress={() =>
                 navigation.navigate('TechHistory', {

@@ -82,6 +82,7 @@ export default function TabNavigator() {
           />
           <Tab.Screen name="Techs" component={TechniciansScreen} />
           <Tab.Screen name="Equip" component={EquipmentScreen} />
+          <Tab.Screen name="Scan" component={ScanEquipmentScreen} />
         </>
       ) : isTechnician ? (
         <>

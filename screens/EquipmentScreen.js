@@ -6,10 +6,10 @@ import QRCode from 'react-native-qrcode-svg';
 import colors from '../constants/colors';
 import useTheme from '../contexts/ThemeContext';
 import typography from '../constants/typography';
-import { subscribeEquipment, createEquipment } from '../firebase/equipment';
+import { subscribeEquipment, createEquipment, seedStandardEquipment } from '../firebase/equipment';
 import { PriorityBadge } from '../components/TicketCard';
 
-export default function EquipmentScreen() {
+export default function EquipmentScreen({ navigation }) {
   const { colors: themeColors } = useTheme();
   const [items, setItems] = useState([]);
   const [loading, setLoading] = useState(true);
@@ -17,6 +17,7 @@ export default function EquipmentScreen() {
   const [modalVisible, setModalVisible] = useState(false);
   const [qrEquipment, setQrEquipment] = useState(null);
   const [saving, setSaving] = useState(false);
+  const [seeding, setSeeding] = useState(false);
   const [form, setForm] = useState({ assetId: '', name: '', location: '', installed: '', status: 'low' });
 
   useEffect(() => subscribeEquipment(
@@ -39,6 +40,18 @@ export default function EquipmentScreen() {
     }
   };
 
+  const handleSeed = async () => {
+    setSeeding(true);
+    try {
+      await seedStandardEquipment();
+      Alert.alert('Success', 'Sample facility equipment (RTU-04, PUMP-01, GEN-02, ELEV-01) created.');
+    } catch (e) {
+      Alert.alert('Seed Failed', e?.message || 'Could not seed equipment.');
+    } finally {
+      setSeeding(false);
+    }
+  };
+
   const renderItem = ({ item }) => (
     <View style={[styles.card, { backgroundColor: themeColors.surface, borderColor: themeColors.border }]}>
       <View style={styles.itemHeading}><View style={styles.copy}><Text style={[styles.name, { color: themeColors.textPrimary }]}>{item.name}</Text><Text style={styles.assetId}>{item.assetId || item.id}</Text></View><PriorityBadge level={item.status || 'low'} /></View>
@@ -52,10 +65,47 @@ export default function EquipmentScreen() {
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: themeColors.background }]} edges={['top']}>
-      <View style={[styles.header, { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}><Text style={[styles.headerTitle, { color: themeColors.textPrimary }]}>Equipment</Text><TouchableOpacity style={styles.addButton} onPress={() => setModalVisible(true)} accessibilityRole="button" accessibilityLabel="Add equipment"><Ionicons name="add" size={22} color={colors.white} /></TouchableOpacity></View>
+      <View style={[styles.header, { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}>
+        <Text style={[styles.headerTitle, { color: themeColors.textPrimary }]}>Equipment</Text>
+        <View style={styles.headerButtons}>
+          <TouchableOpacity
+            style={styles.scanHeaderButton}
+            onPress={() => navigation?.navigate('Scan')}
+            accessibilityRole="button"
+            accessibilityLabel="Scan equipment"
+          >
+            <Ionicons name="qr-code-outline" size={20} color={colors.white} />
+          </TouchableOpacity>
+          <TouchableOpacity
+            style={styles.addButton}
+            onPress={() => setModalVisible(true)}
+            accessibilityRole="button"
+            accessibilityLabel="Add equipment"
+          >
+            <Ionicons name="add" size={22} color={colors.white} />
+          </TouchableOpacity>
+        </View>
+      </View>
       {loading ? <ActivityIndicator style={styles.loader} color={themeColors.primary} /> :
         error ? <Text style={[styles.emptyText, { color: themeColors.textSecondary }]}>{error}</Text> :
-        <FlatList data={items} keyExtractor={(item) => item.id} renderItem={renderItem} contentContainerStyle={items.length ? styles.list : styles.empty} ListEmptyComponent={<Text style={styles.emptyText}>No equipment yet. Add an asset to make its QR code scannable.</Text>} />}
+        <FlatList
+          data={items}
+          keyExtractor={(item) => item.id}
+          renderItem={renderItem}
+          contentContainerStyle={items.length ? styles.list : styles.empty}
+          ListEmptyComponent={
+            <View style={styles.emptyContainer}>
+              <Ionicons name="construct-outline" size={44} color={themeColors.textSecondary} style={{ alignSelf: 'center', marginBottom: 12 }} />
+              <Text style={[styles.emptyText, { color: themeColors.textSecondary }]}>
+                No equipment yet. Add an asset to generate its scannable QR code.
+              </Text>
+              <TouchableOpacity style={styles.seedButton} onPress={handleSeed} disabled={seeding}>
+                <Ionicons name="sparkles" size={16} color={colors.white} style={{ marginRight: 6 }} />
+                <Text style={styles.seedButtonText}>{seeding ? 'Generating...' : 'Seed Sample Equipment'}</Text>
+              </TouchableOpacity>
+            </View>
+          }
+        />}
       <Modal visible={modalVisible} animationType="slide" transparent onRequestClose={() => setModalVisible(false)}>
         <View style={styles.backdrop}>
           <KeyboardAvoidingView style={styles.keyboardAvoider} behavior={Platform.OS === 'ios' ? 'padding' : 'height'}>
@@ -97,10 +147,15 @@ const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   header: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 20, paddingVertical: 14, backgroundColor: colors.surface, borderBottomWidth: 1, borderBottomColor: colors.border },
   headerTitle: { fontSize: typography.size.lg, fontWeight: typography.weight.bold, color: colors.textPrimary },
+  headerButtons: { flexDirection: 'row', alignItems: 'center', gap: 8 },
+  scanHeaderButton: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.textPrimary, alignItems: 'center', justifyContent: 'center' },
   addButton: { width: 34, height: 34, borderRadius: 17, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center' },
   loader: { marginTop: 30 },
   list: { padding: 14 },
-  empty: { flex: 1, justifyContent: 'center', padding: 24 },
+  empty: { flex: 1, justifyContent: 'center', alignItems: 'center', padding: 24 },
+  emptyContainer: { alignItems: 'center', paddingHorizontal: 20 },
+  seedButton: { flexDirection: 'row', alignItems: 'center', backgroundColor: colors.primary, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 8, marginTop: 16 },
+  seedButtonText: { color: colors.white, fontSize: typography.size.xs, fontWeight: typography.weight.bold },
   emptyText: { textAlign: 'center', color: colors.textSecondary, fontSize: typography.size.sm, paddingHorizontal: 24 },
   card: { padding: 14, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 9, marginBottom: 9 },
   itemHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },

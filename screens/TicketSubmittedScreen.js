@@ -8,19 +8,9 @@ import useTheme from '../contexts/ThemeContext';
 
 export default function TicketSubmittedScreen({ navigation, route }) {
   const { colors: themeColors } = useTheme();
-  const ticket = route?.params?.ticket || {
-    id: 'temp',
-    code: 'TCK-2101',
-    title: 'New facilities issue',
-    priority: 'medium',
-    status: 'assigned',
-    category: 'General',
-    location: 'Fl. 3, East Wing',
-    reporter: 'Maria Reyes (Accounting)',
-    filedDate: 'Today',
-  };
-
-  const ticketCode = ticket.code || 'TCK-2101';
+  const photoUploadFailed = Boolean(route?.params?.photoUploadFailed);
+  const ticket = route?.params?.ticket || {};
+  const ticketCode = ticket.code || ticket.id || 'Ticket Submitted';
 
   return (
     <SafeAreaView style={[styles.safe, { backgroundColor: themeColors.background }]}>
@@ -38,14 +28,22 @@ export default function TicketSubmittedScreen({ navigation, route }) {
 
         {/* Description */}
         <Text style={[styles.description, { color: themeColors.textSecondary }]}>
-          Priority is being evaluated automatically. You'll be notified once a
-          technician is assigned.
+          {ticket.assignedTechnician
+            ? `Priority evaluated as ${(ticket.priority || 'Medium').toUpperCase()} (${ticket.slaTarget || '24 hrs'} SLA). Assigned to ${ticket.assignedTechnician}.`
+            : `Priority evaluated as ${(ticket.priority || 'Medium').toUpperCase()} (${ticket.slaTarget || '24 hrs'} SLA). Awaiting technician availability.`}
         </Text>
+        {photoUploadFailed ? (
+          <Text style={[styles.photoWarning, { color: themeColors.danger }]}>
+            Ticket saved, but photos could not upload. Firebase Storage needs a billing-enabled plan.
+          </Text>
+        ) : null}
 
         {/* Status Badge */}
         <View style={styles.statusPill}>
-          <View style={styles.statusDot} />
-          <Text style={styles.statusText}>Evaluating priority…</Text>
+          <View style={[styles.statusDot, { backgroundColor: ticket.assignedTechnician ? colors.primary : colors.green }]} />
+          <Text style={styles.statusText}>
+            {ticket.assignedTechnician ? `Assigned to ${ticket.assignedTechnician}` : `Priority: ${(ticket.priority || 'Medium').toUpperCase()}`}
+          </Text>
         </View>
 
         {/* Buttons */}
@@ -107,6 +105,13 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     lineHeight: 20,
     marginBottom: 22,
+    paddingHorizontal: 12,
+  },
+  photoWarning: {
+    fontSize: typography.size.xs,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 18,
     paddingHorizontal: 12,
   },
   statusPill: {

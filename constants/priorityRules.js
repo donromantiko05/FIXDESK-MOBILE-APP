@@ -12,6 +12,12 @@ const KEYWORD_GROUPS = [
   { score: 90, words: ['spark', 'sparking', 'exposed wire', 'server down', 'no power'] },
   { score: 72, words: ['leak', 'overheat', 'not working', 'broken', 'blocked'] },
 ];
+const SLA_TARGETS = {
+  low: '3 business days',
+  medium: '24 hours',
+  high: '4 hours',
+  critical: '1 hour',
+};
 
 export const scoreTicketPriority = ({
   category = 'Other',
@@ -37,6 +43,7 @@ export const scoreTicketPriority = ({
   return {
     score,
     priority,
+    slaTarget: SLA_TARGETS[priority],
     factors: [
       { title: 'Category criticality', detail: category + ' category risk', percent: categoryScore },
       { title: 'Keyword detection', detail: keyword ? 'Matched: ' + keyword.words.find((word) => text.includes(word)) : 'No urgent issue keyword', percent: keywordScore },

@@ -1,4 +1,4 @@
-// Ticket storage and helpers with Firestore support and offline fallback.
+// Ticket storage and helpers with Firestore support, deduplication, and offline fallback.
 import {
   collection,
   addDoc,
@@ -13,127 +13,9 @@ import {
   onSnapshot,
   updateDoc,
   arrayUnion,
+  runTransaction,
 } from 'firebase/firestore';
 import { db } from './config';
-
-export const INITIAL_TICKETS = [
-  {
-    id: '1',
-    code: 'TCK-2091',
-    title: 'AC not cooling',
-    fullTitle: 'AC not cooling — Fl. 3 east wing',
-    priority: 'high',
-    status: 'assigned',
-    category: 'HVAC',
-    location: 'Fl. 3, East Wing',
-    reporter: 'Maria Reyes (Accounting)',
-    filedDate: 'Sep 9, 2026',
-    description:
-      'AC unit in the east wing is blowing warm air. Temperature in office area is 78F.',
-    photos: [
-      'https://images.unsplash.com/photo-1581092160607-ee22621dd758?w=300&q=80',
-      'https://images.unsplash.com/photo-1621905251189-08b45d6a269e?w=300&q=80',
-    ],
-    timeline: [
-      { title: 'Reported', time: 'Sep 9, 2026 10:14 AM', done: true },
-      {
-        title: 'Priority Evaluated',
-        time: 'Sep 9, 2026 10:15 AM (Auto)',
-        done: true,
-      },
-      { title: 'Assigned', subtitle: 'James Cruz assigned', done: true },
-      {
-        title: 'Repair in Progress',
-        subtitle: 'Started today 2:14 PM',
-        done: true,
-      },
-    ],
-  },
-  {
-    id: '2',
-    code: 'TCK-2087',
-    title: 'Flickering light',
-    fullTitle: 'Flickering light — Fl. 2 Conf Room B',
-    priority: 'medium',
-    status: 'in_progress',
-    category: 'Electrical',
-    location: 'Fl. 2, Conference Room B',
-    reporter: 'Alex Johnson (Marketing)',
-    filedDate: 'Sep 8, 2026',
-    description:
-      'Ceiling fluorescent fixture flickers intermittently during presentations.',
-    photos: [
-      'https://images.unsplash.com/photo-1513694203232-719a280e022f?w=300&q=80',
-    ],
-    timeline: [
-      { title: 'Reported', time: 'Sep 8, 2026 3:20 PM', done: true },
-      {
-        title: 'Priority Evaluated',
-        time: 'Sep 8, 2026 3:22 PM (Auto)',
-        done: true,
-      },
-      { title: 'Assigned', subtitle: 'Sarah Lin assigned', done: true },
-      { title: 'Repair in Progress', subtitle: 'In progress', done: true },
-    ],
-  },
-  {
-    id: '3',
-    code: 'TCK-2079',
-    title: 'Squeaky door hinge',
-    fullTitle: 'Squeaky door hinge — Fl. 1 Main Entrance',
-    priority: 'low',
-    status: 'completed',
-    category: 'Furniture',
-    location: 'Fl. 1, Main Entrance',
-    reporter: 'David Kim (HR)',
-    filedDate: 'Sep 6, 2026',
-    description:
-      'Main glass entrance door emits loud squeaking noise when swinging open.',
-    photos: [],
-    timeline: [
-      { title: 'Reported', time: 'Sep 6, 2026 9:00 AM', done: true },
-      {
-        title: 'Priority Evaluated',
-        time: 'Sep 6, 2026 9:02 AM (Auto)',
-        done: true,
-      },
-      { title: 'Assigned', subtitle: 'James Cruz assigned', done: true },
-      {
-        title: 'Completed',
-        subtitle: 'Lubricated hinges and aligned frame',
-        done: true,
-      },
-    ],
-  },
-  {
-    id: '4',
-    code: 'TCK-2065',
-    title: 'Broken blinds',
-    fullTitle: 'Broken blinds — Fl. 3 West Wing',
-    priority: 'low',
-    status: 'completed',
-    category: 'Furniture',
-    location: 'Fl. 3, West Wing',
-    reporter: 'Maria Reyes (Accounting)',
-    filedDate: 'Sep 4, 2026',
-    description: 'Horizontal window blind tilt mechanism is stuck.',
-    photos: [],
-    timeline: [
-      { title: 'Reported', time: 'Sep 4, 2026 1:15 PM', done: true },
-      {
-        title: 'Priority Evaluated',
-        time: 'Sep 4, 2026 1:17 PM (Auto)',
-        done: true,
-      },
-      { title: 'Assigned', subtitle: 'Carlos Mendez assigned', done: true },
-      {
-        title: 'Completed',
-        subtitle: 'Replaced cord tilt mechanism',
-        done: true,
-      },
-    ],
-  },
-];
 
 // In-memory cache for fast local access
 let localTickets = [];
@@ -142,7 +24,11 @@ const listeners = new Map();
 const filterTicketsFor = (tickets, scope = {}) => {
   if (scope.role === 'admin') return [...tickets];
   if (!scope.userId) return [];
-  if (scope.role === 'technician') return tickets.filter((ticket) => ticket.assignedTo === scope.userId);
+  if (scope.role === 'technician') {
+    return tickets.filter((ticket) =>
+      ticket.assignedTo === scope.userId || ['evaluating', 'unassigned'].includes(ticket.status)
+    );
+  }
   return tickets.filter((ticket) => ticket.reporterId === scope.userId);
 };
 
@@ -154,42 +40,83 @@ const notifyListeners = () => {
   });
 };
 
-const ticketsQuery = (scope) => {
+const ticketsQueries = (scope) => {
   const ticketCollection = collection(db, 'tickets');
-  if (scope?.role === 'admin') return query(ticketCollection, orderBy('createdAt', 'desc'));
-  if (scope?.role === 'technician') return query(ticketCollection, where('assignedTo', '==', scope.userId));
-  return query(ticketCollection, where('reporterId', '==', scope?.userId));
+  if (scope?.role === 'admin') return [query(ticketCollection)];
+  if (scope?.role === 'technician') {
+    return [
+      query(ticketCollection, where('assignedTo', '==', scope.userId)),
+      query(ticketCollection, where('status', 'in', ['evaluating', 'unassigned'])),
+    ];
+  }
+  return [query(ticketCollection, where('reporterId', '==', scope?.userId))];
 };
 
 export const subscribeTickets = (callback, onError = () => {}, scope = {}) => {
   listeners.set(callback, scope);
   callback(filterTicketsFor(localTickets, scope));
-  if (!scope.userId) return () => listeners.delete(callback);
-  const firestoreUnsubscribe = onSnapshot(
-    ticketsQuery(scope),
-    (snapshot) => {
-      const remote = snapshot.docs.map((item) => ({ id: item.id, ...item.data() }));
-      localTickets = [...remote, ...localTickets.filter((ticket) => !remote.some((item) => item.id === ticket.id))];
-      callback(remote.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)));
-    },
-    onError
+  if (!scope.userId && scope.role !== 'admin') return () => listeners.delete(callback);
+
+  const snapshots = new Map();
+  const publish = () => {
+    const uniqueMap = new Map();
+    for (const ticket of [...snapshots.values()].flat()) {
+      if (ticket && ticket.id && !uniqueMap.has(ticket.id)) {
+        uniqueMap.set(ticket.id, ticket);
+      }
+    }
+    const remote = Array.from(uniqueMap.values());
+    localTickets = remote;
+
+    callback(
+      remote.sort((a, b) => {
+        const timeA = a.createdAt?.toMillis?.() || a.createdAt?.seconds * 1000 || 0;
+        const timeB = b.createdAt?.toMillis?.() || b.createdAt?.seconds * 1000 || 0;
+        return timeB - timeA;
+      })
+    );
+  };
+
+  const firestoreUnsubscribes = ticketsQueries(scope).map((ticketQuery, index) =>
+    onSnapshot(
+      ticketQuery,
+      (snapshot) => {
+        snapshots.set(
+          index,
+          snapshot.docs.map((item) => ({ ...item.data(), id: item.id }))
+        );
+        publish();
+      },
+      onError
+    )
   );
+
   return () => {
     listeners.delete(callback);
-    firestoreUnsubscribe();
+    firestoreUnsubscribes.forEach((unsubscribe) => unsubscribe());
   };
 };
 
 export const getTickets = async (scope = {}) => {
-  if (!scope.userId) return [];
+  if (!scope.userId && scope.role !== 'admin') return [];
   try {
-    const snapshot = await getDocs(ticketsQuery(scope));
-    const remote = snapshot.docs.map((d) => ({ id: d.id, ...d.data() }));
-    localTickets = [...remote, ...localTickets.filter((ticket) => !remote.some((item) => item.id === ticket.id))];
+    const snapshots = await Promise.all(
+      ticketsQueries(scope).map((ticketQuery) => getDocs(ticketQuery))
+    );
+    const uniqueMap = new Map();
+    for (const snapshot of snapshots) {
+      for (const item of snapshot.docs) {
+        uniqueMap.set(item.id, { ...item.data(), id: item.id });
+      }
+    }
+    const remote = Array.from(uniqueMap.values());
+    localTickets = remote;
     notifyListeners();
-    return remote.sort((a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0));
+    return remote.sort(
+      (a, b) => (b.createdAt?.toMillis?.() || 0) - (a.createdAt?.toMillis?.() || 0)
+    );
   } catch (e) {
-    // Keep the current in-memory list available while offline.
+    if (__DEV__) console.warn('getTickets failed, returning local cache:', e?.message);
   }
   return filterTicketsFor(localTickets, scope);
 };
@@ -207,8 +134,9 @@ export const createTicket = async (ticketData) => {
     minute: '2-digit',
   });
 
-  const newTicket = {
-    id: String(Date.now()),
+  const priorityLabel = (ticketData.priority || 'medium').toUpperCase();
+
+  const firestorePayload = {
     code,
     title: ticketData.title || `${ticketData.category || 'General'} Issue`,
     fullTitle:
@@ -218,31 +146,47 @@ export const createTicket = async (ticketData) => {
     location: ticketData.location || 'General Area',
     description: ticketData.description || '',
     priority: ticketData.priority || 'medium',
-    status: ticketData.status || 'evaluating',
+    status: ticketData.status || 'unassigned',
+    slaTarget: ticketData.slaTarget || '24 hrs',
     reporter: ticketData.reporter || 'Current User',
     reporterId: ticketData.reporterId || null,
     equipmentId: ticketData.equipmentId || null,
     equipmentName: ticketData.equipmentName || null,
     filedDate: dateStr,
     photos: ticketData.photos || [],
-    priorityScore: ticketData.priorityScore ?? null,
+    priorityScore: ticketData.priorityScore ?? 50,
     priorityFactors: ticketData.priorityFactors || [],
     timeline: [
       { title: 'Reported', time: `${dateStr} ${timeStr}`, done: true },
       {
         title: 'Priority Evaluated',
+        subtitle: `Priority set to ${priorityLabel} (SLA target: ${ticketData.slaTarget || '24 hrs'})`,
         time: `${dateStr} ${timeStr} (Auto)`,
         done: true,
       },
     ],
+    createdAt: serverTimestamp(),
   };
 
-  const docRef = await addDoc(collection(db, 'tickets'), {
-    ...newTicket,
-    createdAt: serverTimestamp(),
-  });
-  newTicket.id = docRef.id;
-  localTickets = [newTicket, ...localTickets];
+  let docRef;
+  try {
+    docRef = await addDoc(collection(db, 'tickets'), firestorePayload);
+  } catch (err) {
+    if (
+      (err?.code === 'permission-denied' || String(err?.message || '').toLowerCase().includes('permission')) &&
+      firestorePayload.status !== 'evaluating'
+    ) {
+      firestorePayload.status = 'evaluating';
+      docRef = await addDoc(collection(db, 'tickets'), firestorePayload);
+    } else {
+      throw err;
+    }
+  }
+
+  const newTicket = { id: docRef.id, ...firestorePayload };
+
+  // Update local memory without duplicate keys
+  localTickets = [newTicket, ...localTickets.filter((t) => t.id !== newTicket.id && t.code !== code)];
   notifyListeners();
 
   return newTicket;
@@ -268,33 +212,190 @@ export const updateTicket = async (idOrCode, changes = {}) => {
 
   const prior = ticketSnap.data();
   const updatedTicket = {
-    id: ticketSnap.id,
     ...prior,
+    id: ticketSnap.id,
     ...fields,
     timeline: timelineEntry ? [...(prior.timeline || []), timelineEntry] : prior.timeline || [],
   };
+
   localTickets = localTickets.map((ticket) =>
-    ticket.id === String(idOrCode) || ticket.code === String(idOrCode) || ticket.id === ticketSnap.id
-      ? updatedTicket
-      : ticket
+    ticket.id === ticketSnap.id || ticket.code === prior.code ? updatedTicket : ticket
   );
   notifyListeners();
   return updatedTicket;
 };
 
+const ACTIVE_WORKLOAD_STATUSES = ['assigned', 'accepted', 'in_progress', 'parts_ordered', 'on_hold'];
+
+/**
+ * Intelligent technician matching algorithm:
+ * 1. Filter out unavailable, off-duty, or busy technicians.
+ * 2. Check specialization match against ticket category.
+ * 3. Calculate current active workload.
+ * 4. Rank by: (a) Specialization match (descending), (b) Workload (ascending).
+ */
+export const findBestTechnician = (ticket, technicians = [], allTickets = []) => {
+  const eligible = technicians.filter((tech) => {
+    if (tech.active === false) return false;
+    const avail = String(tech.availability || 'Available').toLowerCase();
+    return !['busy', 'off duty', 'unavailable', 'inactive'].includes(avail);
+  });
+
+  if (!eligible.length) return null;
+
+  const scored = eligible.map((tech) => {
+    const specialties = Array.isArray(tech.specialties)
+      ? tech.specialties
+      : String(tech.specialty || '').split(/[,/&]/).map((v) => v.trim());
+
+    const specialtyMatch = specialties.some(
+      (s) => String(s).toLowerCase() === String(ticket?.category || '').toLowerCase()
+    );
+
+    const workload = allTickets.filter(
+      (item) => item.assignedTo === tech.id && ACTIVE_WORKLOAD_STATUSES.includes(item.status)
+    ).length;
+
+    return { tech, specialtyMatch, workload };
+  });
+
+  scored.sort((a, b) => {
+    if (b.specialtyMatch !== a.specialtyMatch) {
+      return Number(b.specialtyMatch) - Number(a.specialtyMatch);
+    }
+    return a.workload - b.workload;
+  });
+
+  return scored[0]?.tech || null;
+};
+
+export const autoAssignTicket = async (ticketId, technicianId, technicianName) => {
+  const ticketRef = doc(db, 'tickets', String(ticketId));
+  return runTransaction(db, async (transaction) => {
+    const snapshot = await transaction.get(ticketRef);
+    if (!snapshot.exists()) return null;
+    const current = snapshot.data();
+    if (current.assignedTo || !['evaluating', 'unassigned'].includes(current.status)) {
+      return null;
+    }
+
+    const timelineEntry = {
+      title: 'Technician Assigned',
+      subtitle: technicianName + ' automatically assigned',
+      time: new Date().toLocaleString(),
+      done: true,
+    };
+
+    transaction.update(ticketRef, {
+      status: 'assigned',
+      assignedTo: technicianId,
+      assignedTechnician: technicianName,
+      assignedAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+      timeline: arrayUnion(timelineEntry),
+    });
+
+    const result = {
+      ...current,
+      id: snapshot.id,
+      status: 'assigned',
+      assignedTo: technicianId,
+      assignedTechnician: technicianName,
+      timeline: [...(current.timeline || []), timelineEntry],
+    };
+
+    localTickets = localTickets.map((t) => (t.id === snapshot.id ? result : t));
+    return result;
+  });
+};
+
 export const getTicketById = (idOrCode) => {
-  return localTickets.find(
-    (t) => t.id === idOrCode || t.code === idOrCode
-  ) || null;
+  return (
+    localTickets.find((t) => t.id === idOrCode || t.code === idOrCode) || null
+  );
 };
 
 export const fetchTicketById = async (idOrCode) => {
   if (!idOrCode) return null;
-  const ref = doc(db, 'tickets', String(idOrCode));
-  const direct = await getDoc(ref);
-  if (direct.exists()) return { id: direct.id, ...direct.data() };
+  const directRef = doc(db, 'tickets', String(idOrCode));
+  const direct = await getDoc(directRef);
+  if (direct.exists()) return { ...direct.data(), id: direct.id };
+
   const match = await getDocs(
     query(collection(db, 'tickets'), where('code', '==', String(idOrCode)), limit(1))
   );
-  return match.empty ? null : { id: match.docs[0].id, ...match.docs[0].data() };
+  return match.empty ? null : { ...match.docs[0].data(), id: match.docs[0].id };
+};
+
+export const subscribeTicket = (idOrCode, callback, onError = () => {}) => {
+  if (!idOrCode) {
+    callback(null);
+    return () => {};
+  }
+
+  const directRef = doc(db, 'tickets', String(idOrCode));
+  let unsubQuery = null;
+  let unsubDoc = null;
+  let isDirectFound = false;
+
+  unsubDoc = onSnapshot(
+    directRef,
+    (snap) => {
+      if (snap.exists()) {
+        isDirectFound = true;
+        const item = { ...snap.data(), id: snap.id };
+        localTickets = localTickets.map((t) => (t.id === item.id ? item : t));
+        callback(item);
+      } else if (!isDirectFound) {
+        if (!unsubQuery) {
+          const q = query(
+            collection(db, 'tickets'),
+            where('code', '==', String(idOrCode)),
+            limit(1)
+          );
+          unsubQuery = onSnapshot(
+            q,
+            (qSnap) => {
+              if (!qSnap.empty) {
+                const item = { ...qSnap.docs[0].data(), id: qSnap.docs[0].id };
+                localTickets = localTickets.map((t) => (t.id === item.id ? item : t));
+                callback(item);
+              } else {
+                callback(null);
+              }
+            },
+            onError
+          );
+        }
+      }
+    },
+    (err) => {
+      if (!isDirectFound && !unsubQuery) {
+        const q = query(
+          collection(db, 'tickets'),
+          where('code', '==', String(idOrCode)),
+          limit(1)
+        );
+        unsubQuery = onSnapshot(
+          q,
+          (qSnap) => {
+            if (!qSnap.empty) {
+              const item = { ...qSnap.docs[0].data(), id: qSnap.docs[0].id };
+              callback(item);
+            } else {
+              callback(null);
+            }
+          },
+          onError
+        );
+      } else {
+        onError(err);
+      }
+    }
+  );
+
+  return () => {
+    if (unsubDoc) unsubDoc();
+    if (unsubQuery) unsubQuery();
+  };
 };

@@ -10,9 +10,10 @@ import useTheme from '../contexts/ThemeContext';
 import typography from '../constants/typography';
 import Button from '../components/Button';
 import PhotoAttachment from '../components/PhotoAttachment';
-import { createTicket } from '../firebase/tickets';
+import { createTicket, autoAssignTicket, findBestTechnician } from '../firebase/tickets';
+import { getTechnicians } from '../firebase/technicians';
 import { uploadImageToFirebase } from '../firebase/storage';
-import { createNotification } from '../firebase/messaging';
+import { createNotification, notifyAdmins, notifyTechnician, notifyEmployee } from '../firebase/messaging';
 import { scoreTicketPriority } from '../constants/priorityRules';
 import { auth } from '../firebase/config';
 
@@ -25,6 +26,7 @@ export default function NewTicketScreen({ navigation, route }) {
   const [selectedCategory, setSelectedCategory] = useState('Electrical');
   const [location, setLocation] = useState(equipment?.location || '');
   const [description, setDescription] = useState('');
+  const [reporterUrgent, setReporterUrgent] = useState(false);
   const [photos, setPhotos] = useState([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
@@ -42,11 +44,25 @@ export default function NewTicketScreen({ navigation, route }) {
 
     setError('');
     setLoading(true);
-    const priorityResult = scoreTicketPriority({ category: selectedCategory, description });
+    const priorityResult = scoreTicketPriority({
+      category: selectedCategory,
+      description,
+      incidentCount: equipment?.history?.length || 0,
+      reporterUrgent,
+    });
     const userId = auth.currentUser?.uid || null;
+    if (!userId) {
+      setError('You must be signed in to submit a ticket.');
+      setLoading(false);
+      return;
+    }
 
     try {
-      const photoUrls = await Promise.all(photos.map((uri) => uploadImageToFirebase(uri)));
+      const photoResults = await Promise.allSettled(photos.map((uri) => uploadImageToFirebase(uri)));
+      const photoUrls = photoResults
+        .filter((result) => result.status === 'fulfilled' && result.value)
+        .map((result) => result.value);
+      const photoUploadFailed = photoResults.some((result) => result.status === 'rejected');
       const ticket = await createTicket({
         title: description.length > 35 ? description.slice(0, 32).trim() + '...' : description,
         fullTitle: description.slice(0, 48).trim() + ' - ' + location.trim(),
@@ -55,8 +71,9 @@ export default function NewTicketScreen({ navigation, route }) {
         description: description.trim(),
         priority: priorityResult.priority,
         priorityScore: priorityResult.score,
+        slaTarget: priorityResult.slaTarget,
         priorityFactors: priorityResult.factors,
-        status: 'evaluating',
+        status: 'unassigned',
         reporter: auth.currentUser?.displayName || auth.currentUser?.email || 'Employee',
         reporterId: userId,
         equipmentId: equipment?.assetId || equipment?.id || null,
@@ -64,18 +81,74 @@ export default function NewTicketScreen({ navigation, route }) {
         photos: photoUrls,
       });
 
+      let finalTicket = ticket;
+
+      // 1. Notify all Administrators about the newly filed ticket (with Facebook-style badge alert)
+      notifyAdmins({
+        title: 'New Maintenance Ticket',
+        description: `${ticket.code}: ${ticket.title} at ${ticket.location} (${priorityResult.priority.toUpperCase()})`,
+        ticketId: ticket.id,
+        ticketCode: ticket.code,
+        icon: 'alert-circle-outline',
+        eventKey: 'new_ticket',
+      }).catch((adminErr) => {
+        if (__DEV__) console.warn('Admin notification dispatch failed:', adminErr?.message);
+      });
+
+      // 2. Notify the employee about the successful ticket submission and priority evaluation
       if (userId) {
         createNotification({
           userId,
-          title: 'Ticket received',
-          description: ticket.code + ' is being evaluated.',
+          title: 'Ticket submitted',
+          description: `${ticket.code} priority evaluated as ${priorityResult.priority.toUpperCase()} (SLA: ${priorityResult.slaTarget || '24 hrs'}).`,
           ticketCode: ticket.code,
           ticketId: ticket.id,
+          icon: 'document-text-outline',
+          notificationId: `notif_${userId}_submitted_${ticket.id}`,
         }).catch((err) => {
-          if (__DEV__) console.warn('Ticket was created, but its notification failed:', err?.message);
+          if (__DEV__) console.warn('Ticket notification failed:', err?.message);
         });
       }
-      navigation.navigate('TicketSubmitted', { ticket });
+
+      // 3. Intelligent technician matching and auto-assignment
+      try {
+        const technicians = await getTechnicians();
+        const bestTechnician = findBestTechnician(ticket, technicians, []);
+        if (bestTechnician) {
+          const techName = bestTechnician.fullName || bestTechnician.email || 'Technician';
+          const assigned = await autoAssignTicket(ticket.id, bestTechnician.id, techName);
+          if (assigned) {
+            finalTicket = assigned;
+            // Notify assigned technician
+            notifyTechnician({
+              technicianId: bestTechnician.id,
+              title: 'New ticket assigned',
+              description: `${ticket.code} matches your specialty (${bestTechnician.specialty || ticket.category}).`,
+              ticketCode: ticket.code,
+              ticketId: ticket.id,
+              icon: 'construct-outline',
+              eventKey: 'auto_assigned',
+            }).catch(() => {});
+
+            // Notify employee of assignment
+            if (userId) {
+              notifyEmployee({
+                employeeId: userId,
+                title: 'Technician assigned',
+                description: `${techName} was automatically assigned to ${ticket.code}.`,
+                ticketCode: ticket.code,
+                ticketId: ticket.id,
+                icon: 'person-outline',
+                eventKey: 'auto_assigned_employee',
+              }).catch(() => {});
+            }
+          }
+        }
+      } catch (autoAssignErr) {
+        if (__DEV__) console.warn('Auto-assignment skipped:', autoAssignErr?.message);
+      }
+
+      navigation.navigate('TicketSubmitted', { ticket: finalTicket, photoUploadFailed });
     } catch (err) {
       setError('Ticket could not be fully saved. Check Firebase access and try again.');
       if (__DEV__) console.warn('Ticket submission failed:', err?.message);
@@ -112,6 +185,15 @@ export default function NewTicketScreen({ navigation, route }) {
           <TextInput style={[styles.input, { backgroundColor: themeColors.surface, borderColor: themeColors.border, color: themeColors.textPrimary }]} value={location} onChangeText={setLocation} placeholder="e.g. Fl. 3, East Wing" placeholderTextColor={themeColors.placeholder} />
           <Text style={[styles.label, { color: themeColors.textSecondary }]}>Problem Description</Text>
           <TextInput style={[styles.textArea, { backgroundColor: themeColors.surface, borderColor: themeColors.border, color: themeColors.textPrimary }]} value={description} onChangeText={setDescription} placeholder="Describe the issue in detail..." placeholderTextColor={themeColors.placeholder} multiline numberOfLines={4} textAlignVertical="top" />
+          <TouchableOpacity
+            style={[styles.urgentToggle, { borderColor: reporterUrgent ? themeColors.danger : themeColors.border, backgroundColor: themeColors.surface }]}
+            onPress={() => setReporterUrgent((value) => !value)}
+            accessibilityRole="checkbox"
+            accessibilityState={{ checked: reporterUrgent }}
+          >
+            <Ionicons name={reporterUrgent ? 'checkbox' : 'square-outline'} size={20} color={reporterUrgent ? themeColors.danger : themeColors.textSecondary} />
+            <Text style={[styles.urgentText, { color: themeColors.textPrimary }]}>This issue is urgent</Text>
+          </TouchableOpacity>
           <PhotoAttachment photos={photos} onChange={setPhotos} />
           {error ? <Text style={styles.errorText}>{error}</Text> : null}
           <Button title={loading ? 'Submitting...' : 'Submit Ticket'} onPress={handleSubmit} style={styles.submitBtn} disabled={loading} />
@@ -148,6 +230,8 @@ const styles = StyleSheet.create({
   categoryBtnTextSelected: { color: colors.primary, fontWeight: typography.weight.bold },
   input: { height: 48, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 14, fontSize: typography.size.sm, color: colors.textPrimary },
   textArea: { minHeight: 96, backgroundColor: colors.surface, borderWidth: 1, borderColor: colors.border, borderRadius: 8, paddingHorizontal: 14, paddingTop: 12, paddingBottom: 12, fontSize: typography.size.sm, color: colors.textPrimary },
+  urgentToggle: { minHeight: 44, borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, marginTop: 10, flexDirection: 'row', alignItems: 'center', gap: 8 },
+  urgentText: { fontSize: typography.size.sm, fontWeight: typography.weight.medium },
   errorText: { color: colors.danger, fontSize: typography.size.xs, marginTop: 8 },
   submitBtn: { marginTop: 20 },
 });

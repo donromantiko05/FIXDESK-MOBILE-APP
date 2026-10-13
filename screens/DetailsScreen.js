@@ -1,33 +1,12 @@
-import { useEffect, useState } from 'react';
-import { ScrollView, StyleSheet, Text, TouchableOpacity, View } from 'react-native';
+import { useState } from 'react';
+import { ScrollView, StyleSheet, Text, TouchableOpacity, View, ActivityIndicator } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { Ionicons } from '@expo/vector-icons';
 import { PriorityBadge } from '../components/TicketCard';
-import { fetchTicketById, getTicketById } from '../firebase/tickets';
+import useTicketDetail from '../hooks/useTicketDetail';
 import colors from '../constants/colors';
 import typography from '../constants/typography';
 import useTheme from '../contexts/ThemeContext';
-
-const DEFAULT_TICKET = {
-  id: '1',
-  code: 'TCK-2091',
-  title: 'AC not cooling',
-  fullTitle: 'AC not cooling - Fl. 3 east wing',
-  priority: 'high',
-  status: 'in_progress',
-  category: 'HVAC',
-  location: 'Fl. 3, East Wing',
-  assignedTechnician: 'James Cruz',
-  filedDate: 'Sep 9, 2026',
-  activity: ['James Cruz accepted ticket - 2 hrs ago', 'Repair started - 1 hr ago'],
-  timeline: [
-    { title: 'Reported', done: true },
-    { title: 'Priority Set', done: true },
-    { title: 'Technician Assigned', subtitle: 'James Cruz assigned', done: true },
-    { title: 'Accepted', done: true },
-    { title: 'Repair In Progress', done: true },
-  ],
-};
 
 const STEPS = [
   'Reported',
@@ -39,6 +18,7 @@ const STEPS = [
 ];
 
 function getCurrentStep(ticket) {
+  if (!ticket) return 0;
   const status = String(ticket.status || '').toLowerCase();
   if (status === 'completed' || status === 'resolved') return 5;
   if (status === 'in_progress' || status === 'repair_in_progress') return 4;
@@ -66,24 +46,52 @@ function BottomTab({ icon, label, tab, active, navigation }) {
 export default function DetailsScreen({ navigation, route }) {
   const { colors: themeColors } = useTheme();
   const paramTicket = route?.params?.ticket;
-  const paramId = route?.params?.id;
-  const [ticket, setTicket] = useState(
-    paramTicket || (paramId ? getTicketById(paramId) : null) || DEFAULT_TICKET
-  );
+  const paramId = route?.params?.id || paramTicket?.id || paramTicket?.code;
+  const { ticket, loading } = useTicketDetail(paramId, paramTicket);
 
-  useEffect(() => {
-    if (paramTicket) {
-      setTicket(paramTicket);
-      return;
-    }
-    if (paramId) {
-      const found = getTicketById(paramId);
-      if (found) setTicket(found);
-      fetchTicketById(paramId).then((remote) => {
-        if (remote) setTicket(remote);
-      }).catch(() => {});
-    }
-  }, [paramId, paramTicket]);
+  if (loading) {
+    return (
+      <SafeAreaView style={[styles.safe, { backgroundColor: themeColors.background }]} edges={['top', 'bottom']}>
+        <View style={[styles.header, { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}>
+          <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={12} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={23} color={themeColors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={[styles.headerTitle, { color: themeColors.textPrimary }]}>Ticket Detail</Text>
+          <View style={styles.headerSpacer} />
+        </View>
+        <ActivityIndicator style={{ marginTop: 60 }} color={themeColors.primary} size="large" />
+      </SafeAreaView>
+    );
+  }
+
+  if (!ticket) {
+    return (
+      <SafeAreaView style={[styles.safe, { backgroundColor: themeColors.background }]} edges={['top', 'bottom']}>
+        <View style={[styles.header, { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}>
+          <TouchableOpacity onPress={() => navigation.goBack()} hitSlop={12} style={styles.backButton}>
+            <Ionicons name="arrow-back" size={23} color={themeColors.textPrimary} />
+          </TouchableOpacity>
+          <Text style={[styles.headerTitle, { color: themeColors.textPrimary }]}>Ticket Detail</Text>
+          <View style={styles.headerSpacer} />
+        </View>
+        <View style={{ flex: 1, alignItems: 'center', justifyContent: 'center', padding: 24 }}>
+          <Ionicons name="alert-circle-outline" size={48} color={themeColors.textSecondary} style={{ marginBottom: 12 }} />
+          <Text style={{ fontSize: typography.size.md, fontWeight: typography.weight.bold, color: themeColors.textPrimary, marginBottom: 6 }}>
+            Ticket Not Found
+          </Text>
+          <Text style={{ fontSize: typography.size.xs, color: themeColors.textSecondary, textAlign: 'center', marginBottom: 20 }}>
+            This ticket may have been removed or does not exist.
+          </Text>
+          <TouchableOpacity
+            style={{ backgroundColor: colors.primary, paddingHorizontal: 20, paddingVertical: 10, borderRadius: 8 }}
+            onPress={() => navigation.goBack()}
+          >
+            <Text style={{ color: colors.white, fontSize: typography.size.xs, fontWeight: typography.weight.bold }}>Go Back</Text>
+          </TouchableOpacity>
+        </View>
+      </SafeAreaView>
+    );
+  }
 
   const currentStep = getCurrentStep(ticket);
   const displayTitle =
@@ -130,7 +138,7 @@ export default function DetailsScreen({ navigation, route }) {
             <PriorityBadge level={ticket.priority || 'medium'} />
           </View>
           <View style={styles.codeRow}>
-            <Text style={[styles.ticketCode, { color: themeColors.primary }]}>{ticket.code || ticket.id || 'TCK-2091'}</Text>
+            <Text style={[styles.ticketCode, { color: themeColors.primary }]}>{ticket.code || ticket.id || ''}</Text>
             <Text style={[styles.filedDate, { color: themeColors.textSecondary }]}>Filed {ticket.filedDate || 'recently'}</Text>
           </View>
           <View style={[styles.divider, { backgroundColor: themeColors.border }]} />

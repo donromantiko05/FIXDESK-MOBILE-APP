@@ -17,58 +17,6 @@ import useNotifications from '../hooks/useNotifications';
 
 const FILTERS = ['All', 'Unread', 'Tickets'];
 
-const INITIAL_NOTIFICATIONS = [
-  {
-    id: '1',
-    title: 'Ticket received',
-    description: 'TCK-2101 is being evaluated',
-    time: 'just now',
-    icon: 'document-text-outline',
-    unread: true,
-    isTicket: true,
-    ticketCode: 'TCK-2101',
-  },
-  {
-    id: '2',
-    title: 'Technician assigned',
-    description: 'James Cruz was assigned to your ticket',
-    time: '3 min ago',
-    icon: 'person-outline',
-    unread: true,
-    isTicket: true,
-    ticketCode: 'TCK-2091',
-  },
-  {
-    id: '3',
-    title: 'Repair started',
-    description: 'Repair started on TCK-2101',
-    time: '18 min ago',
-    icon: 'pulse-outline',
-    unread: false,
-    isTicket: true,
-    ticketCode: 'TCK-2101',
-  },
-  {
-    id: '4',
-    title: 'Repair completed',
-    description: 'Repair completed — please confirm',
-    time: '1 hr ago',
-    icon: 'checkmark-outline',
-    unread: false,
-    isTicket: true,
-    ticketCode: 'TCK-2079',
-  },
-  {
-    id: '5',
-    title: 'Schedule updated',
-    description: 'Weekly maintenance schedule updated',
-    time: 'Yesterday',
-    icon: 'calendar-outline',
-    unread: false,
-    isTicket: false,
-  },
-];
-
 const formatNotificationTime = (timestamp) => {
   const date = timestamp?.toDate?.();
   if (!date) return '';

@@ -2,17 +2,24 @@ import { useState, useEffect, useCallback } from 'react';
 import {
   subscribeNotifications,
   markNotificationAsRead,
+  markAllNotificationsAsRead,
   clearAllNotifications,
   createNotification,
 } from '../firebase/messaging';
-import { auth } from '../firebase/config';
+import useAuth from './useAuth';
 
 export default function useNotifications() {
+  const { user } = useAuth();
   const [notifications, setNotifications] = useState([]);
   const [loading, setLoading] = useState(true);
-  const userId = auth.currentUser?.uid || null;
+  const userId = user?.uid || null;
 
   useEffect(() => {
+    if (!userId) {
+      setNotifications([]);
+      setLoading(false);
+      return;
+    }
     setLoading(true);
     return subscribeNotifications(
       userId,
@@ -32,6 +39,11 @@ export default function useNotifications() {
     [userId]
   );
 
+  const markAllAsRead = useCallback(
+    () => markAllNotificationsAsRead(userId),
+    [userId]
+  );
+
   const clearAll = useCallback(
     () => clearAllNotifications(userId),
     [userId]
@@ -44,5 +56,13 @@ export default function useNotifications() {
 
   const unreadCount = notifications.filter((item) => item.unread).length;
 
-  return { notifications, loading, unreadCount, markAsRead, clearAll, notify };
+  return {
+    notifications,
+    loading,
+    unreadCount,
+    markAsRead,
+    markAllAsRead,
+    clearAll,
+    notify,
+  };
 }

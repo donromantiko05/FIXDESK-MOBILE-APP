@@ -1,4 +1,4 @@
-﻿import { useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { ActivityIndicator, ScrollView, Text, StyleSheet, TouchableOpacity, View } from 'react-native';
 import { Ionicons } from '@expo/vector-icons';
 import { SafeAreaView } from 'react-native-safe-area-context';
@@ -6,6 +6,7 @@ import colors from '../constants/colors';
 import useTheme from '../contexts/ThemeContext';
 import typography from '../constants/typography';
 import TicketCard, { PriorityBadge } from '../components/TicketCard';
+import NotificationBell from '../components/NotificationBell';
 import useTickets from '../hooks/useTickets';
 import { subscribeTechnicians } from '../firebase/technicians';
 import { subscribeEquipment } from '../firebase/equipment';
@@ -96,6 +97,7 @@ export default function AdminOverviewScreen({ navigation }) {
       <View style={[styles.header, { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}>
         <Text style={[styles.headerTitle, { color: themeColors.textPrimary }]}>Overview</Text>
         <View style={styles.headerActions}>
+          <NotificationBell navigation={navigation} style={{ marginRight: 10 }} />
           <TouchableOpacity onPress={() => navigation.navigate('Profile')} accessibilityRole="button" accessibilityLabel="Profile and settings"><Ionicons name="person-circle-outline" size={24} color={themeColors.textPrimary} /></TouchableOpacity>
           <TouchableOpacity onPress={() => navigation.navigate('Reports')} accessibilityRole="button" accessibilityLabel="Reports"><Ionicons name="bar-chart-outline" size={21} color={themeColors.textPrimary} /></TouchableOpacity>
           <TouchableOpacity onPress={() => navigation.navigate('PriorityRules')} accessibilityRole="button" accessibilityLabel="Priority rules"><Ionicons name="options-outline" size={21} color={themeColors.textPrimary} /></TouchableOpacity>

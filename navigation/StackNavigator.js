@@ -1,4 +1,7 @@
+import { View, Text, ActivityIndicator } from 'react-native';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
+import colors from '../constants/colors';
+import useAuth from '../hooks/useAuth';
 import LoginScreen from '../screens/LoginScreen';
 import SignUpScreen from '../screens/SignUpScreen';
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
@@ -19,12 +22,26 @@ import ScanEquipmentScreen from '../screens/ScanEquipmentScreen';
 import TechQueueScreen from '../screens/TechQueueScreen';
 import TechStatusScreen from '../screens/TechStatusScreen';
 import TechHistoryScreen from '../screens/TechHistoryScreen';
+import AssignTechnicianScreen from '../screens/AssignTechnicianScreen';
 
 const Stack = createNativeStackNavigator();
 
 export default function StackNavigator() {
+  const { user, loading } = useAuth();
+
+  if (loading) {
+    return (
+      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background }}>
+        <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
+          <Text style={{ color: colors.white, fontSize: 24, fontWeight: 'bold' }}>FD</Text>
+        </View>
+        <ActivityIndicator size="large" color={colors.primary} />
+      </View>
+    );
+  }
+
   return (
-    <Stack.Navigator initialRouteName="Login">
+    <Stack.Navigator initialRouteName={user ? 'Main' : 'Login'}>
       {/* Auth screens */}
       <Stack.Screen name="Login" component={LoginScreen} options={{ headerShown: false }} />
       <Stack.Screen name="SignUp" component={SignUpScreen} options={{ headerShown: false }} />
@@ -52,6 +69,7 @@ export default function StackNavigator() {
       <Stack.Screen name="TechQueue" component={TechQueueScreen} options={{ headerShown: false }} />
       <Stack.Screen name="TechStatus" component={TechStatusScreen} options={{ headerShown: false, presentation: 'transparentModal', animation: 'fade' }} />
       <Stack.Screen name="TechHistory" component={TechHistoryScreen} options={{ headerShown: false }} />
+      <Stack.Screen name="AssignTechnician" component={AssignTechnicianScreen} options={{ headerShown: false }} />
     </Stack.Navigator>
   );
 }

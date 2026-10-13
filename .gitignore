@@ -18,19 +18,26 @@ expo-env.d.ts
 *.key
 *.mobileprovision
 
-# Metro
+# Metro & Logs
 .metro-health-check*
-
-# debug
+*.log
 npm-debug.*
 yarn-debug.*
 yarn-error.*
 
-# macOS
+# macOS & OS files
 .DS_Store
+Thumbs.db
 *.pem
 
-# local env files
+# IDEs & Assistant metadata
+.vscode/
+.idea/
+.claude/
+
+# Environment files
+.env
+.env.*
 .env*.local
 
 # typescript
@@ -40,5 +47,6 @@ yarn-error.*
 /ios
 /android
 
+# Firebase Admin Service Account Keys
 *-firebase-adminsdk-*.json
 serviceAccountKey.json

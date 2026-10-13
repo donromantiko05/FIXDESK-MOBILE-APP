@@ -48,7 +48,7 @@ function Factor({ title, detail, percent }) {
 export default function PriorityRulesScreen({ navigation, route }) {
   const { colors: themeColors, isDark } = useTheme();
   const ticket = route?.params?.ticket || {
-    code: route?.params?.ticketCode || 'TCK-2101',
+    code: route?.params?.ticketCode || 'Sample Evaluation',
     category: 'Electrical',
     description: 'Outlet sparked when a laptop was plugged in',
     incidentCount: 1,

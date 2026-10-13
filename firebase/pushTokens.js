@@ -11,39 +11,67 @@ const tokenDocumentId = (token) => encodeURIComponent(token);
 export const registerPushToken = async (userId) => {
   if (!userId || Platform.OS === 'web') return null;
 
-  if (Platform.OS === 'android') {
-    await Notifications.setNotificationChannelAsync('default', {
-      name: 'FixDesk updates',
-      importance: Notifications.AndroidImportance.DEFAULT,
+  try {
+    if (Platform.OS === 'android') {
+      try {
+        await Notifications.setNotificationChannelAsync('default', {
+          name: 'FixDesk updates',
+          importance: Notifications.AndroidImportance.DEFAULT,
+        });
+      } catch (channelError) {
+        if (__DEV__) console.warn('Could not set notification channel:', channelError?.message);
+      }
+    }
+
+    const current = await Notifications.getPermissionsAsync().catch(() => ({ granted: false }));
+    const permission = current.granted ? current : await Notifications.requestPermissionsAsync().catch(() => ({ granted: false }));
+    if (!permission.granted) return null;
+
+    const projectId = Constants.expoConfig?.extra?.eas?.projectId || Constants.easConfig?.projectId;
+    if (!projectId) {
+      if (__DEV__) console.warn('Push registration skipped: No EAS projectId configured.');
+      return null;
+    }
+
+    const tokenResult = await Notifications.getExpoPushTokenAsync({ projectId }).catch((tokenError) => {
+      // In Expo Go on Android, push notifications are not supported by Expo and throw an error.
+      // We safely catch this so it does not crash or break the app.
+      if (__DEV__) console.warn('Expo push token not available in this environment:', tokenError?.message);
+      return null;
     });
+
+    if (!tokenResult?.data) return null;
+
+    const token = tokenResult.data;
+    const id = tokenDocumentId(token);
+    const previousId = await AsyncStorage.getItem(tokenKey(userId)).catch(() => null);
+
+    await setDoc(doc(db, 'users', userId, 'pushTokens', id), {
+      token,
+      platform: Platform.OS,
+      updatedAt: serverTimestamp(),
+    }).catch(() => {});
+
+    if (previousId && previousId !== id) {
+      await deleteDoc(doc(db, 'users', userId, 'pushTokens', previousId)).catch(() => {});
+    }
+
+    await AsyncStorage.setItem(tokenKey(userId), id).catch(() => {});
+    return token;
+  } catch (err) {
+    if (__DEV__) console.warn('Push token registration safely ignored:', err?.message);
+    return null;
   }
-
-  const current = await Notifications.getPermissionsAsync();
-  const permission = current.granted ? current : await Notifications.requestPermissionsAsync();
-  if (!permission.granted) return null;
-
-  const projectId = Constants.expoConfig?.extra?.eas?.projectId || Constants.easConfig?.projectId;
-  if (!projectId) throw new Error('Link this app to an EAS project and set its projectId before registering push notifications.');
-
-  const token = (await Notifications.getExpoPushTokenAsync({ projectId })).data;
-  const id = tokenDocumentId(token);
-  const previousId = await AsyncStorage.getItem(tokenKey(userId));
-  await setDoc(doc(db, 'users', userId, 'pushTokens', id), {
-    token,
-    platform: Platform.OS,
-    updatedAt: serverTimestamp(),
-  });
-  if (previousId && previousId !== id) {
-    await deleteDoc(doc(db, 'users', userId, 'pushTokens', previousId));
-  }
-  await AsyncStorage.setItem(tokenKey(userId), id);
-  return token;
 };
 
 export const removePushToken = async (userId) => {
-  if (!userId) return;
-  const id = await AsyncStorage.getItem(tokenKey(userId));
-  if (!id) return;
-  await deleteDoc(doc(db, 'users', userId, 'pushTokens', id));
-  await AsyncStorage.removeItem(tokenKey(userId));
+  if (!userId || Platform.OS === 'web') return;
+  try {
+    const id = await AsyncStorage.getItem(tokenKey(userId)).catch(() => null);
+    if (!id) return;
+    await deleteDoc(doc(db, 'users', userId, 'pushTokens', id)).catch(() => {});
+    await AsyncStorage.removeItem(tokenKey(userId)).catch(() => {});
+  } catch (err) {
+    if (__DEV__) console.warn('Push token removal safely ignored:', err?.message);
+  }
 };

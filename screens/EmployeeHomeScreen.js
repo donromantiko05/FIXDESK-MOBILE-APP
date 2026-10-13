@@ -13,6 +13,7 @@ import useTheme from '../contexts/ThemeContext';
 import typography from '../constants/typography';
 import TicketCard from '../components/TicketCard';
 import EmptyState from '../components/EmptyState';
+import NotificationBell from '../components/NotificationBell';
 import useTickets from '../hooks/useTickets';
 
 export default function EmployeeHomeScreen({ navigation }) {
@@ -26,9 +27,7 @@ export default function EmployeeHomeScreen({ navigation }) {
         <TouchableOpacity style={styles.profileShortcut} onPress={() => navigation.navigate('Profile')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Profile">
           <Ionicons name="person-circle-outline" size={25} color={themeColors.textPrimary} />
         </TouchableOpacity>
-        <TouchableOpacity onPress={() => navigation.navigate('Notifications')} hitSlop={12} accessibilityRole="button" accessibilityLabel="Notifications">
-          <Ionicons name="notifications-outline" size={24} color={themeColors.textPrimary} />
-        </TouchableOpacity>
+        <NotificationBell navigation={navigation} />
       </View>
       <ScrollView contentContainerStyle={styles.scrollContent} refreshControl={<RefreshControl refreshing={loading} onRefresh={refresh} />}>
         <TouchableOpacity style={styles.banner} onPress={() => navigation.navigate('NewTicket')} activeOpacity={0.9} accessibilityRole="button" accessibilityLabel="Report a Problem">

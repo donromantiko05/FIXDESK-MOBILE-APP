@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   View,
   Text,
@@ -14,13 +14,21 @@ import typography from '../constants/typography';
 import AppTextInput from '../components/TextInput';
 import Button from '../components/Button';
 import { signIn, getAuthErrorMessage } from '../firebase/auth';
- 
+import useAuth from '../hooks/useAuth';
+
 export default function LoginScreen({ navigation }) {
+  const { user, loading: authLoading } = useAuth();
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState('');
   const [loading, setLoading] = useState(false);
- 
+
+  useEffect(() => {
+    if (!authLoading && user) {
+      navigation.replace('Main');
+    }
+  }, [user, authLoading, navigation]);
+
   const handleSignIn = async () => {
     if (loading) return;
     if (!email.trim() || !password) {
@@ -35,7 +43,6 @@ export default function LoginScreen({ navigation }) {
     setLoading(true);
     try {
       const { profile } = await signIn(email, password);
-      // Temporary check while testing: confirm the role that was read.
       if (__DEV__) console.log('Signed in as', profile.email, 'role:', profile.role);
       navigation.replace('Main');
     } catch (e) {
@@ -43,7 +50,7 @@ export default function LoginScreen({ navigation }) {
       setLoading(false);
     }
   };
- 
+
   return (
     <SafeAreaView style={styles.safe}>
       <KeyboardAvoidingView
@@ -62,7 +69,7 @@ export default function LoginScreen({ navigation }) {
             <Text style={styles.title}>FIXDESK</Text>
             <Text style={styles.subtitle}>Corporate Facilities Maintenance</Text>
           </View>
- 
+
           {/* Form */}
           <AppTextInput
             label="Work Email"
@@ -78,22 +85,22 @@ export default function LoginScreen({ navigation }) {
             placeholder="Enter your password"
             secureTextEntry
           />
- 
+
           <TouchableOpacity
             style={styles.forgot}
             onPress={() => navigation.navigate('ForgotPassword')}
           >
             <Text style={styles.link}>Forgot password?</Text>
           </TouchableOpacity>
- 
+
           {error ? <Text style={styles.error}>{error}</Text> : null}
- 
+
           <Button
             title={loading ? 'Signing in...' : 'Sign In'}
             onPress={handleSignIn}
             style={styles.signIn}
           />
- 
+
           <View style={styles.footer}>
             <Text style={styles.footerText}>Don't have an account? </Text>
             <TouchableOpacity onPress={() => navigation.navigate('SignUp')}>
@@ -105,7 +112,7 @@ export default function LoginScreen({ navigation }) {
     </SafeAreaView>
   );
 }
- 
+
 const styles = StyleSheet.create({
   safe: { flex: 1, backgroundColor: colors.background },
   flex: { flex: 1 },

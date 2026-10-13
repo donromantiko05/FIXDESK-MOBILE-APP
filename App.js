@@ -1,3 +1,4 @@
+import { View, StyleSheet, Platform } from 'react-native';
 import { NavigationContainer, useNavigationContainerRef } from '@react-navigation/native';
 import { useCallback, useEffect, useRef } from 'react';
 import { onAuthStateChanged } from 'firebase/auth';
@@ -10,14 +11,19 @@ import useUserPreferences from './hooks/useUserPreferences';
 import useTheme, { ThemeProvider } from './contexts/ThemeContext';
 import StackNavigator from './navigation/StackNavigator';
 
-Notifications.setNotificationHandler({
-  handleNotification: async () => ({
-    shouldPlaySound: true,
-    shouldSetBadge: false,
-    shouldShowBanner: true,
-    shouldShowList: true,
-  }),
-});
+try {
+  Notifications.setNotificationHandler({
+    handleNotification: async () => ({
+      shouldPlaySound: true,
+      shouldSetBadge: false,
+      shouldShowBanner: true,
+      shouldShowList: true,
+      shouldShowAlert: true,
+    }),
+  });
+} catch (e) {
+  if (__DEV__) console.warn('Notification handler setup skipped:', e?.message);
+}
 
 function PushRegistration() {
   const { preferences } = useUserPreferences();
@@ -28,10 +34,10 @@ function PushRegistration() {
     const unsubscribe = onAuthStateChanged(auth, async (user) => {
       const nextUserId = user?.uid || null;
       if (previousUserId && previousUserId !== nextUserId) {
-        await removePushToken(previousUserId);
+        await removePushToken(previousUserId).catch(() => {});
       }
       previousUserId = nextUserId;
-      if (active && nextUserId && preferences.pushNotifications) {
+      if (active && nextUserId && preferences?.pushNotifications) {
         registerPushToken(nextUserId).catch((error) => {
           if (__DEV__) console.warn('Push token registration failed:', error?.message);
         });
@@ -45,13 +51,13 @@ function PushRegistration() {
       active = false;
       unsubscribe();
     };
-  }, [preferences.pushNotifications]);
+  }, [preferences?.pushNotifications]);
 
   return null;
 }
 
 function AppNavigation() {
-  const { navigationTheme, isDark } = useTheme();
+  const { navigationTheme, isDark, colors: themeColors } = useTheme();
   const navigationRef = useNavigationContainerRef();
   const pendingTicketId = useRef(null);
   const handledResponseId = useRef(null);
@@ -63,7 +69,9 @@ function AppNavigation() {
     const ticketId = data?.ticketId || data?.ticketCode;
     if (!ticketId) return;
     handledResponseId.current = responseId || ticketId;
-    Notifications.clearLastNotificationResponseAsync().catch(() => {});
+    try {
+      Notifications.clearLastNotificationResponseAsync().catch(() => {});
+    } catch (e) {}
     if (!navigationRef.isReady()) {
       pendingTicketId.current = ticketId;
       return;
@@ -72,9 +80,20 @@ function AppNavigation() {
   }, [navigationRef]);
 
   useEffect(() => {
-    const subscription = Notifications.addNotificationResponseReceivedListener(openTicketFromNotification);
-    Notifications.getLastNotificationResponseAsync().then(openTicketFromNotification).catch(() => {});
-    return () => subscription.remove();
+    let subscription;
+    try {
+      subscription = Notifications.addNotificationResponseReceivedListener(openTicketFromNotification);
+    } catch (e) {
+      if (__DEV__) console.warn('Notification listener setup skipped:', e?.message);
+    }
+    try {
+      Notifications.getLastNotificationResponseAsync().then(openTicketFromNotification).catch(() => {});
+    } catch (e) {}
+    return () => {
+      try {
+        subscription?.remove?.();
+      } catch (e) {}
+    };
   }, [openTicketFromNotification]);
 
   const handleNavigationReady = () => {
@@ -85,11 +104,15 @@ function AppNavigation() {
   };
 
   return (
-    <NavigationContainer ref={navigationRef} theme={navigationTheme} onReady={handleNavigationReady}>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
-      <PushRegistration />
-      <StackNavigator />
-    </NavigationContainer>
+    <View style={[styles.rootContainer, Platform.OS === 'web' && styles.webRoot]}>
+      <View style={[styles.appFrame, Platform.OS === 'web' && styles.webAppFrame, { backgroundColor: themeColors.background }]}>
+        <NavigationContainer ref={navigationRef} theme={navigationTheme} onReady={handleNavigationReady}>
+          <StatusBar style={isDark ? 'light' : 'dark'} />
+          <PushRegistration />
+          <StackNavigator />
+        </NavigationContainer>
+      </View>
+    </View>
   );
 }
 
@@ -102,3 +125,32 @@ export default function App() {
     </UserPreferencesProvider>
   );
 }
+
+const styles = StyleSheet.create({
+  rootContainer: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
+  webRoot: {
+    backgroundColor: '#0F172A',
+    alignItems: 'center',
+    justifyContent: 'center',
+    ...(Platform.OS === 'web' ? { height: '100vh', width: '100vw', overflow: 'hidden' } : {}),
+  },
+  appFrame: {
+    flex: 1,
+    width: '100%',
+    height: '100%',
+  },
+  webAppFrame: {
+    maxWidth: 720,
+    width: '100%',
+    height: '100%',
+    shadowColor: '#000',
+    shadowOffset: { width: 0, height: 6 },
+    shadowOpacity: 0.35,
+    shadowRadius: 20,
+    elevation: 10,
+  },
+});
