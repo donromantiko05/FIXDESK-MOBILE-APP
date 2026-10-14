@@ -56,13 +56,89 @@ export default function TechQueueScreen({ navigation }) {
     { label: 'My Tickets', value: tickets.filter((ticket) => ticket.assignedTo === techId).length },
   ];
 
-  const handleMarkCompleted = (job) => {
+const STATUS_DISPLAY = {
+  in_progress: { label: 'In Progress', color: colors.primary, bg: '#EEF2FF' },
+  parts_ordered: { label: 'Parts Ordered', color: '#B45309', bg: '#FEF3C7' },
+  on_hold: { label: 'On Hold', color: colors.textSecondary, bg: '#F3F4F6' },
+  accepted: { label: 'Accepted', color: colors.primary, bg: '#EEF2FF' },
+  completed: { label: 'Completed', color: colors.green, bg: '#E6F4EA' },
+};
+
+  const handleUpdateStatus = (job) => {
     navigation.navigate('TechStatus', {
       ticketId: job.id,
       ticketCode: job.code,
       ticketTitle: job.title,
-      defaultStatus: 'Completed',
     });
+  };
+
+  const handleMarkCompleted = (job) => {
+    Alert.alert(
+      'Mark as Completed',
+      `Complete ticket ${job.code}? You can attach completion photos and work notes, or complete it now.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Add Notes/Photos',
+          onPress: () => {
+            navigation.navigate('TechStatus', {
+              ticketId: job.id,
+              ticketCode: job.code,
+              ticketTitle: job.title,
+              defaultStatus: 'Completed',
+            });
+          },
+        },
+        {
+          text: 'Complete Now',
+          onPress: async () => {
+            if (saving) return;
+            const isAssignedToMe =
+              job.assignedTo === techId ||
+              (techName && job.assignedTechnician === techName);
+            if (!isAssignedToMe && job.assignedTo) {
+              Alert.alert('Unauthorized', 'This job is assigned to another technician.');
+              return;
+            }
+
+            setSaving(true);
+            try {
+              const updated = await updateTicket(job.id || job.code, {
+                status: 'completed',
+                completedAt: new Date(),
+                completedBy: techId,
+                completedByName: techName,
+                timelineEntry: {
+                  title: 'Completed',
+                  subtitle: `Marked as Completed by ${techName || 'technician'}`,
+                  time: new Date().toLocaleString(),
+                  done: true,
+                },
+              });
+
+              if (updated?.reporterId) {
+                createNotification({
+                  userId: updated.reporterId,
+                  title: 'Repair completed',
+                  description: `${job.code} has been marked as Completed.`,
+                  ticketCode: job.code,
+                  ticketId: updated.id,
+                }).catch(() => {});
+              }
+
+              Alert.alert('Job Completed', `Ticket ${job.code} marked as Completed.`);
+            } catch (error) {
+              Alert.alert(
+                'Could not complete ticket',
+                error?.message || 'Check Firebase access and try again.'
+              );
+            } finally {
+              setSaving(false);
+            }
+          },
+        },
+      ]
+    );
   };
 
   const handleAcceptJob = (job) => {
@@ -174,17 +250,81 @@ export default function TechQueueScreen({ navigation }) {
               </View>
 
               <View style={[styles.jobRow, styles.subRow]}>
-                <Text style={styles.activeJobCode}>{activeJob.code}</Text>
-                <Text style={styles.jobMeta}>{activeJob.timeElapsed}</Text>
+                <View style={styles.codeAndStatusRow}>
+                  <Text style={styles.activeJobCode}>{activeJob.code}</Text>
+                  <View
+                    style={[
+                      styles.activeStatusPill,
+                      {
+                        backgroundColor:
+                          STATUS_DISPLAY[activeJob.status]?.bg || '#EEF2FF',
+                      },
+                    ]}
+                  >
+                    <View
+                      style={[
+                        styles.activeStatusDot,
+                        {
+                          backgroundColor:
+                            STATUS_DISPLAY[activeJob.status]?.color ||
+                            colors.primary,
+                        },
+                      ]}
+                    />
+                    <Text
+                      style={[
+                        styles.activeStatusLabel,
+                        {
+                          color:
+                            STATUS_DISPLAY[activeJob.status]?.color ||
+                            colors.primary,
+                        },
+                      ]}
+                    >
+                      {STATUS_DISPLAY[activeJob.status]?.label ||
+                        activeJob.status}
+                    </Text>
+                  </View>
+                </View>
+                <Text style={styles.jobMeta}>
+                  {activeJob.location || activeJob.timeElapsed || ''}
+                </Text>
               </View>
 
-              <TouchableOpacity
-                style={styles.completeBtn}
-                onPress={() => handleMarkCompleted(activeJob)}
-                activeOpacity={0.85}
-              >
-                <Text style={styles.completeBtnText}>Mark Completed</Text>
-              </TouchableOpacity>
+              <View style={styles.activeJobActionsRow}>
+                <TouchableOpacity
+                  style={styles.updateStatusBtn}
+                  onPress={() => handleUpdateStatus(activeJob)}
+                  activeOpacity={0.85}
+                  accessibilityRole="button"
+                  accessibilityLabel="Update job status"
+                >
+                  <Ionicons
+                    name="create-outline"
+                    size={16}
+                    color={colors.primary}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={styles.updateStatusBtnText}>Update Status</Text>
+                </TouchableOpacity>
+
+                <TouchableOpacity
+                  style={styles.completeBtn}
+                  onPress={() => handleMarkCompleted(activeJob)}
+                  activeOpacity={0.85}
+                  disabled={saving}
+                  accessibilityRole="button"
+                  accessibilityLabel="Mark job completed"
+                >
+                  <Ionicons
+                    name="checkmark-circle-outline"
+                    size={16}
+                    color={colors.white}
+                    style={{ marginRight: 6 }}
+                  />
+                  <Text style={styles.completeBtnText}>Mark Completed</Text>
+                </TouchableOpacity>
+              </View>
             </TouchableOpacity>
           </View>
         )}
@@ -383,13 +523,57 @@ const styles = StyleSheet.create({
     fontSize: typography.size.xs,
     color: colors.textSecondary,
   },
+  codeAndStatusRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  activeStatusPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 8,
+    paddingVertical: 3,
+    borderRadius: 12,
+    marginLeft: 8,
+  },
+  activeStatusDot: {
+    width: 6,
+    height: 6,
+    borderRadius: 3,
+    marginRight: 5,
+  },
+  activeStatusLabel: {
+    fontSize: 11,
+    fontWeight: typography.weight.bold,
+  },
+  activeJobActionsRow: {
+    flexDirection: 'row',
+    gap: 10,
+    marginTop: 14,
+  },
+  updateStatusBtn: {
+    flex: 1,
+    height: 44,
+    borderRadius: 8,
+    backgroundColor: '#EEF2FF',
+    borderWidth: 1,
+    borderColor: '#C7D2FE',
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  updateStatusBtnText: {
+    color: colors.primary,
+    fontSize: typography.size.sm,
+    fontWeight: typography.weight.bold,
+  },
   completeBtn: {
+    flex: 1,
     backgroundColor: colors.green,
     height: 44,
     borderRadius: 8,
+    flexDirection: 'row',
     alignItems: 'center',
     justifyContent: 'center',
-    marginTop: 14,
   },
   completeBtnText: {
     color: colors.white,

@@ -19,14 +19,12 @@ import TicketCard, { PriorityBadge } from '../components/TicketCard';
 import NotificationBell from '../components/NotificationBell';
 import EmptyState from '../components/EmptyState';
 import useTickets from '../hooks/useTickets';
-import {
-  subscribeTechnicians,
-  seedSampleTechnicians,
-} from '../firebase/technicians';
+import { subscribeTechnicians, seedSampleTechnicians } from '../firebase/technicians';
 import {
   autoAssignTicket,
   findBestTechnician,
   updateTicket,
+  deleteCompletedTickets,
 } from '../firebase/tickets';
 import { createNotification } from '../firebase/messaging';
 
@@ -40,6 +38,8 @@ export default function AdminTicketsScreen({ navigation }) {
   const [selectedTicketForAssign, setSelectedTicketForAssign] = useState(null);
   const [seedingTechs, setSeedingTechs] = useState(false);
   const [autoAssigningBatch, setAutoAssigningBatch] = useState(false);
+  const [selectedTicketIds, setSelectedTicketIds] = useState(new Set());
+  const [deletingBatch, setDeletingBatch] = useState(false);
   const autoAssigningRef = useRef(new Set());
 
   // Subscribe to real-time technicians
@@ -64,9 +64,91 @@ export default function AdminTicketsScreen({ navigation }) {
     );
   }, [tickets]);
 
+  // Completed tickets memo
+  const completedTickets = useMemo(() => {
+    return tickets.filter((t) =>
+      ['completed', 'resolved'].includes(String(t.status || '').toLowerCase())
+    );
+  }, [tickets]);
+
+  const toggleSelectTicket = (ticketId) => {
+    setSelectedTicketIds((prev) => {
+      const next = new Set(prev);
+      if (next.has(ticketId)) {
+        next.delete(ticketId);
+      } else {
+        next.add(ticketId);
+      }
+      return next;
+    });
+  };
+
+  const handleSelectAllCompleted = () => {
+    if (selectedTicketIds.size === completedTickets.length) {
+      setSelectedTicketIds(new Set());
+    } else {
+      setSelectedTicketIds(new Set(completedTickets.map((t) => t.id)));
+    }
+  };
+
+  const handleConfirmDeleteSelected = () => {
+    const selectedList = tickets.filter((t) => selectedTicketIds.has(t.id));
+    if (!selectedList.length) return;
+
+    // Safety guard: ensure only completed tickets can be bulk deleted
+    const invalidSelection = selectedList.filter(
+      (t) => !['completed', 'resolved'].includes(String(t.status || '').toLowerCase())
+    );
+    if (invalidSelection.length > 0) {
+      Alert.alert(
+        'Invalid Selection',
+        'Only completed tickets can be deleted in bulk. Active maintenance tickets cannot be removed.'
+      );
+      return;
+    }
+
+    const codeList = selectedList
+      .slice(0, 5)
+      .map((t) => `• ${t.code || t.id} — ${t.title || 'Ticket'}`)
+      .join('\n');
+    const remainingCount = selectedList.length - 5;
+    const moreNotice = remainingCount > 0 ? `\n• ...and ${remainingCount} more` : '';
+
+    Alert.alert(
+      `Delete ${selectedList.length} Completed Ticket${selectedList.length > 1 ? 's' : ''}?`,
+      `The following completed maintenance records will be permanently deleted from Firebase:\n\n${codeList}${moreNotice}\n\nAre you sure you want to proceed? This cannot be undone.`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            setDeletingBatch(true);
+            try {
+              const count = await deleteCompletedTickets(Array.from(selectedTicketIds));
+              setSelectedTicketIds(new Set());
+              Alert.alert(
+                'Tickets Deleted',
+                `Successfully deleted ${count} completed ticket record${count > 1 ? 's' : ''}.`
+              );
+            } catch (err) {
+              Alert.alert('Deletion Failed', err?.message || 'Could not delete tickets.');
+            } finally {
+              setDeletingBatch(false);
+            }
+          },
+        },
+      ]
+    );
+  };
+
   // Perform assignment for a ticket to a selected technician
   const handleAssignToTechnician = async (ticket, technician) => {
     if (!ticket || !technician) return;
+    if (['completed', 'resolved'].includes(String(ticket.status || '').toLowerCase())) {
+      Alert.alert('Cannot Reassign', 'Completed tickets cannot be reassigned.');
+      return;
+    }
     setAssigningTicketId(ticket.id);
     const techName = technician.fullName || technician.email || 'Technician';
 
@@ -174,14 +256,14 @@ export default function AdminTicketsScreen({ navigation }) {
     );
   };
 
-  // Seed sample technician accounts
+  // Seed sample technician profiles for development and assignment workflows.
   const handleSeedTechnicians = async () => {
     setSeedingTechs(true);
     try {
       await seedSampleTechnicians();
-      Alert.alert('Technicians Added', 'Sample technicians (James Cruz, Sarah Lopez, Mark Tan, Alex Ramos) have been created.');
-    } catch (e) {
-      Alert.alert('Seed Failed', e?.message || 'Could not seed technicians.');
+      Alert.alert('Technicians Added', 'Sample technicians have been created.');
+    } catch (error) {
+      Alert.alert('Seed Failed', error?.message || 'Could not seed technicians.');
     } finally {
       setSeedingTechs(false);
     }
@@ -189,32 +271,75 @@ export default function AdminTicketsScreen({ navigation }) {
 
   const renderTicket = ({ item }) => {
     const isAssigned = Boolean(item.assignedTo || item.assignedTechnician);
+    const isCompleted = ['completed', 'resolved'].includes(String(item.status || '').toLowerCase());
+    const isSelected = selectedTicketIds.has(item.id);
+
     return (
-      <View style={[styles.ticketWrap, { backgroundColor: themeColors.surface, borderColor: themeColors.border }]}>
-        <TicketCard
-          ticket={item}
-          onPress={() => navigation.navigate('Details', { ticket: item, id: item.id })}
-        />
+      <View
+        style={[
+          styles.ticketWrap,
+          { backgroundColor: themeColors.surface, borderColor: themeColors.border },
+          isCompleted && { borderColor: `${colors.green}35` },
+          isSelected && { borderColor: colors.danger, borderWidth: 1.5 },
+        ]}
+      >
+        <View style={styles.cardHeaderRow}>
+          {isCompleted ? (
+            <TouchableOpacity
+              style={styles.checkboxTouch}
+              onPress={() => toggleSelectTicket(item.id)}
+              accessibilityRole="checkbox"
+              accessibilityState={{ checked: isSelected }}
+              accessibilityLabel={`Select ticket ${item.code} for deletion`}
+              hitSlop={8}
+            >
+              <Ionicons
+                name={isSelected ? 'checkbox' : 'square-outline'}
+                size={22}
+                color={isSelected ? (colors.danger || '#DC2626') : themeColors.textSecondary}
+              />
+            </TouchableOpacity>
+          ) : null}
+          <View style={{ flex: 1 }}>
+            <TicketCard
+              ticket={item}
+              onPress={() => navigation.navigate('Details', { ticket: item, id: item.id })}
+            />
+          </View>
+        </View>
+
         <View style={styles.ticketFooter}>
           <View style={styles.assignedInfo}>
             <Ionicons
-              name={isAssigned ? 'person-circle-outline' : 'time-outline'}
+              name={isCompleted ? 'checkmark-circle' : isAssigned ? 'person-circle-outline' : 'time-outline'}
               size={16}
-              color={isAssigned ? colors.primary : themeColors.textSecondary}
+              color={isCompleted ? colors.green : isAssigned ? colors.primary : themeColors.textSecondary}
               style={{ marginRight: 5 }}
             />
-            <Text style={[styles.assignedText, { color: isAssigned ? themeColors.textPrimary : themeColors.textSecondary }]}>
-              {isAssigned ? `Assigned to ${item.assignedTechnician}` : 'Waiting for assignment'}
+            <Text style={[styles.assignedText, { color: isCompleted ? colors.green : isAssigned ? themeColors.textPrimary : themeColors.textSecondary }]}>
+              {isCompleted
+                ? `Completed by ${item.assignedTechnician || 'Technician'}`
+                : isAssigned
+                ? `Assigned to ${item.assignedTechnician}`
+                : 'Waiting for assignment'}
             </Text>
           </View>
-          <TouchableOpacity
-            style={[styles.assignButton, isAssigned && styles.reassignButton]}
-            onPress={() => setSelectedTicketForAssign(item)}
-            accessibilityRole="button"
-            accessibilityLabel={isAssigned ? 'Reassign technician' : 'Assign technician'}
-          >
-            <Text style={styles.assignText}>{isAssigned ? 'Reassign' : 'Assign'}</Text>
-          </TouchableOpacity>
+
+          {isCompleted ? (
+            <View style={styles.completedBadgePill}>
+              <Ionicons name="checkmark-done" size={14} color={colors.green} style={{ marginRight: 3 }} />
+              <Text style={styles.completedBadgePillText}>Completed</Text>
+            </View>
+          ) : (
+            <TouchableOpacity
+              style={[styles.assignButton, isAssigned && styles.reassignButton]}
+              onPress={() => setSelectedTicketForAssign(item)}
+              accessibilityRole="button"
+              accessibilityLabel={isAssigned ? 'Reassign technician' : 'Assign technician'}
+            >
+              <Text style={styles.assignText}>{isAssigned ? 'Reassign' : 'Assign'}</Text>
+            </TouchableOpacity>
+          )}
         </View>
       </View>
     );
@@ -246,6 +371,32 @@ export default function AdminTicketsScreen({ navigation }) {
           )}
         </View>
       </View>
+
+      {/* Bulk Action Bar when completed tickets are selected */}
+      {selectedTicketIds.size > 0 && (
+        <View style={[styles.bulkBar, { backgroundColor: themeColors.surface, borderBottomColor: themeColors.border }]}>
+          <View style={{ flex: 1 }}>
+            <Text style={[styles.bulkCountText, { color: themeColors.textPrimary }]}>
+              {selectedTicketIds.size} completed selected
+            </Text>
+            <TouchableOpacity onPress={handleSelectAllCompleted} hitSlop={6}>
+              <Text style={[styles.bulkSelectAllText, { color: themeColors.primary }]}>
+                {selectedTicketIds.size === completedTickets.length ? 'Deselect All' : 'Select All Completed'}
+              </Text>
+            </TouchableOpacity>
+          </View>
+          <TouchableOpacity
+            style={styles.deleteSelectedBtn}
+            onPress={handleConfirmDeleteSelected}
+            disabled={deletingBatch}
+          >
+            <Ionicons name="trash-outline" size={16} color={colors.white} style={{ marginRight: 4 }} />
+            <Text style={styles.deleteSelectedBtnText}>
+              {deletingBatch ? 'Deleting...' : 'Delete Selected'}
+            </Text>
+          </TouchableOpacity>
+        </View>
+      )}
 
       {loading ? (
         <ActivityIndicator style={styles.loader} color={themeColors.primary} size="large" />
@@ -591,4 +742,59 @@ const styles = StyleSheet.create({
     backgroundColor: colors.border,
   },
   techAssignBtnText: { color: colors.white, fontSize: typography.size.xs, fontWeight: 'bold' },
+  cardHeaderRow: {
+    flexDirection: 'row',
+    alignItems: 'center',
+  },
+  checkboxTouch: {
+    paddingLeft: 12,
+    paddingRight: 4,
+    justifyContent: 'center',
+    alignItems: 'center',
+  },
+  completedBadgePill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    backgroundColor: '#DCFCE7',
+    paddingHorizontal: 9,
+    paddingVertical: 5,
+    borderRadius: 6,
+    borderWidth: 1,
+    borderColor: '#86EFAC',
+  },
+  completedBadgePillText: {
+    fontSize: 11,
+    fontWeight: 'bold',
+    color: colors.green,
+  },
+  bulkBar: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 16,
+    paddingVertical: 10,
+    borderBottomWidth: 1,
+  },
+  bulkCountText: {
+    fontSize: typography.size.xs,
+    fontWeight: 'bold',
+  },
+  bulkSelectAllText: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 2,
+  },
+  deleteSelectedBtn: {
+    backgroundColor: colors.danger || '#DC2626',
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: 7,
+  },
+  deleteSelectedBtnText: {
+    color: colors.white,
+    fontSize: typography.size.xs,
+    fontWeight: 'bold',
+  },
 });

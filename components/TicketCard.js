@@ -1,4 +1,5 @@
 import { View, Text, StyleSheet, TouchableOpacity } from 'react-native';
+import { Ionicons } from '@expo/vector-icons';
 import colors from '../constants/colors';
 import typography from '../constants/typography';
 import priority from '../constants/priority';
@@ -12,6 +13,7 @@ export default function TicketCard({ ticket = {}, onPress, accentBorder = false,
   if (!ticket) return null;
   const p = priority[ticket.priority?.toLowerCase?.()] ?? priority[ticket.priority] ?? priority.medium;
   const s = status[ticket.status?.toLowerCase?.()] ?? status[ticket.status] ?? status.unassigned;
+  const isCompleted = ['completed', 'resolved'].includes(String(ticket.status || '').toLowerCase());
  
   return (
     <TouchableOpacity
@@ -19,6 +21,7 @@ export default function TicketCard({ ticket = {}, onPress, accentBorder = false,
         styles.card,
         { backgroundColor: themeColors.surface, borderColor: themeColors.border },
         accentBorder && { borderLeftWidth: 4, borderLeftColor: p.color },
+        isCompleted && { borderColor: `${colors.green}35` },
         style,
       ]}
       onPress={onPress}
@@ -37,8 +40,25 @@ export default function TicketCard({ ticket = {}, onPress, accentBorder = false,
       <View style={[styles.row, styles.bottom]}>
         <Text style={[styles.code, { color: themeColors.textSecondary }]}>{ticket.code}</Text>
         <View style={styles.statusWrap}>
-          <View style={[styles.statusDot, { backgroundColor: s.color }]} />
-          <Text style={[styles.status, { color: themeColors.textSecondary }]}>{s.label}</Text>
+          {isCompleted ? (
+            <Ionicons
+              name="checkmark-circle"
+              size={15}
+              color={colors.green}
+              style={{ marginRight: 4 }}
+            />
+          ) : (
+            <View style={[styles.statusDot, { backgroundColor: s.color }]} />
+          )}
+          <Text
+            style={[
+              styles.status,
+              { color: isCompleted ? colors.green : themeColors.textSecondary },
+              isCompleted && { fontWeight: typography.weight.semibold },
+            ]}
+          >
+            {s.label}
+          </Text>
         </View>
       </View>
     </TouchableOpacity>

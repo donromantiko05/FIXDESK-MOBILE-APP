@@ -26,6 +26,7 @@ service cloud.firestore {
       allow get: if signedIn();
       allow list: if signedIn();
 
+      // Employees self-register with role 'employee'
       allow create: if signedIn()
         && request.auth.uid == userId
         && request.resource.data.role == 'employee'
@@ -33,10 +34,13 @@ service cloud.firestore {
           'fullName', 'email', 'department', 'role', 'createdAt'
         ]);
 
+      // Only admins can change roles. Users can update their own profile fields
+      // but CANNOT escalate privileges or alter role, email, or createdAt.
       allow update: if isAdmin()
         || (
           signedIn()
           && request.auth.uid == userId
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny(['role', 'email', 'createdAt'])
         );
 
       allow delete: if isAdmin();
@@ -48,24 +52,50 @@ service cloud.firestore {
     }
 
     match /tickets/{ticketId} {
+      function canReadTicket(data) {
+        return isAdmin()
+          || data.reporterId == request.auth.uid
+          || data.assignedTo == request.auth.uid
+          || (isTechnician() && (data.status in ['evaluating', 'unassigned', 'assigned']));
+      }
+
       // Single ticket details
-      allow get: if signedIn();
+      allow get: if signedIn() && canReadTicket(resource.data);
 
-      // List & Queries (Home screen, tickets list, queue, admin overview)
-      allow list: if signedIn();
+      // List & Queries: Scoped by user role (employee sees own, tech sees queue & assigned, admin sees all)
+      allow list: if signedIn() && (
+        isAdmin()
+        || resource.data.reporterId == request.auth.uid
+        || resource.data.assignedTo == request.auth.uid
+        || (isTechnician() && (resource.data.status in ['evaluating', 'unassigned', 'assigned']))
+      );
 
+      // Only the reporter can create a ticket with their own auth uid
       allow create: if signedIn()
         && request.resource.data.reporterId == request.auth.uid
         && request.resource.data.code is string;
 
-      allow update: if signedIn();
+      // Restrict update: Admins, assigned technicians, claiming technicians, or the reporting employee.
+      // Once a ticket is marked completed or resolved, it is locked against technician and reporter modifications; only admins may modify.
+      allow update: if signedIn() && (
+        isAdmin()
+        // Assigned technician updating status, workLog, completionPhotos, timeline (only if ticket is not already completed)
+        || (isTechnician() && resource.data.assignedTo == request.auth.uid && !(resource.data.status in ['completed', 'resolved']))
+        // Technician claiming an unassigned or evaluating ticket
+        || (isTechnician() && (resource.data.status in ['evaluating', 'unassigned']) && request.resource.data.assignedTo == request.auth.uid)
+        // Reporting employee updating their ticket (only if ticket is not already completed)
+        || (resource.data.reporterId == request.auth.uid && !(resource.data.status in ['completed', 'resolved']))
+      );
 
+      // Only admins can delete tickets
       allow delete: if isAdmin();
     }
 
     match /equipment/{equipmentId} {
+      // All signed in users can view equipment (for QR scanning and lookup)
       allow read: if signedIn();
-      allow create, update, delete: if signedIn();
+      // Only administrators can create, update, or delete equipment records
+      allow create, update, delete: if isAdmin();
     }
 
     match /notifications/{notificationId} {
@@ -75,24 +105,44 @@ service cloud.firestore {
       allow update: if signedIn()
         && resource.data.userId == request.auth.uid;
 
-      allow create: if signedIn();
+      // Allow creating notifications with valid required fields
+      allow create: if signedIn()
+        && request.resource.data.userId is string
+        && request.resource.data.title is string
+        && request.resource.data.unread == true;
     }
 
     match /conversations/{ticketId} {
-      function isParticipant() {
-        return signedIn()
-          && (isAdmin() || resource.data.employeeId == request.auth.uid
-            || resource.data.technicianId == request.auth.uid);
+      function canAccessConversation() {
+        return signedIn() && (
+          isAdmin()
+          || (resource != null && (resource.data.employeeId == request.auth.uid || resource.data.technicianId == request.auth.uid))
+          || (exists(/databases/$(database)/documents/tickets/$(ticketId)) &&
+              (get(/databases/$(database)/documents/tickets/$(ticketId)).data.reporterId == request.auth.uid ||
+               get(/databases/$(database)/documents/tickets/$(ticketId)).data.assignedTo == request.auth.uid))
+        );
       }
 
-      allow read: if isParticipant();
+      allow read, update: if canAccessConversation();
       allow create: if signedIn();
-      allow update: if isParticipant();
       allow delete: if isAdmin();
 
       match /messages/{messageId} {
-        allow read: if signedIn();
-        allow create: if signedIn()
+        function canAccessMessages() {
+          return signedIn() && (
+            isAdmin()
+            || (exists(/databases/$(database)/documents/conversations/$(ticketId)) &&
+                (get(/databases/$(database)/documents/conversations/$(ticketId)).data.employeeId == request.auth.uid ||
+                 get(/databases/$(database)/documents/conversations/$(ticketId)).data.technicianId == request.auth.uid))
+            || (exists(/databases/$(database)/documents/tickets/$(ticketId)) &&
+                (get(/databases/$(database)/documents/tickets/$(ticketId)).data.reporterId == request.auth.uid ||
+                 get(/databases/$(database)/documents/tickets/$(ticketId)).data.assignedTo == request.auth.uid))
+          );
+        }
+
+        // Only participants in the ticket or conversation can read or post messages
+        allow read: if canAccessMessages();
+        allow create: if canAccessMessages()
           && request.resource.data.senderId == request.auth.uid;
         allow update, delete: if false;
       }

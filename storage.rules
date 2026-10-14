@@ -1,0 +1,37 @@
+rules_version = '2';
+
+service firebase.storage {
+  match /b/{bucket}/o {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function isImage() {
+      return request.resource.contentType.matches('image/.*');
+    }
+
+    function isSizeAllowed() {
+      // 10MB max upload per file
+      return request.resource.size < 10 * 1024 * 1024;
+    }
+
+    // Ticket photos and technician work photos
+    // Path structure: /{folder}/{userId}/{fileName}
+    match /{folder}/{userId}/{fileName} {
+      // Authenticated ticket participants may view attached photos.
+      allow read: if signedIn();
+
+      // Users can upload images to their own folder, under 10MB.
+      allow write: if signedIn()
+        && request.auth.uid == userId
+        && isImage()
+        && isSizeAllowed();
+    }
+
+    // Default deny for all other paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}
+

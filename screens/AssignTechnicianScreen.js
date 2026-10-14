@@ -58,6 +58,10 @@ export default function AssignTechnicianScreen({ navigation, route }) {
 
   const handleAssign = async (technician) => {
     if (!ticket || !technician || saving) return;
+    if (['completed', 'resolved'].includes(String(ticket.status || '').toLowerCase())) {
+      Alert.alert('Cannot Reassign', 'This ticket is already marked as Completed and cannot be reassigned.');
+      return;
+    }
     setSaving(true);
     const techName = technician.fullName || technician.email || 'Technician';
 

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   View,
   Text,
@@ -59,18 +59,42 @@ export default function TechStatusScreen({ navigation, route }) {
   const ticketId = route?.params?.ticketId || activeJob?.id;
   const ticketCode = route?.params?.ticketCode || activeJob?.code;
   const ticketTitle = route?.params?.ticketTitle || activeJob?.title || '';
-  const defaultStatus = route?.params?.defaultStatus || 'In Progress';
 
-  const [selectedStatus, setSelectedStatus] = useState(defaultStatus);
+  const isCompleted = ['completed', 'resolved'].includes(
+    String(activeJob?.status || '').toLowerCase()
+  );
+
+  const initialStatus = useMemo(() => {
+    if (route?.params?.defaultStatus) return route.params.defaultStatus;
+    const current = activeJob?.status;
+    if (current === 'in_progress') return 'In Progress';
+    if (current === 'parts_ordered') return 'Parts Ordered';
+    if (current === 'on_hold') return 'On Hold';
+    if (current === 'completed' || current === 'resolved') return 'Completed';
+    return 'In Progress';
+  }, [route?.params?.defaultStatus, activeJob?.status]);
+
+  const [selectedStatus, setSelectedStatus] = useState(initialStatus);
   const [workLog, setWorkLog] = useState('');
   const [photos, setPhotos] = useState([]);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
+  useEffect(() => {
+    if (initialStatus) {
+      setSelectedStatus(initialStatus);
+    }
+  }, [initialStatus]);
+
   const handleSubmit = async () => {
     if (submitting) return;
     if (!ticketId && !ticketCode) {
       setError('No active ticket selected. Pick a ticket from your queue.');
+      return;
+    }
+
+    if (isCompleted) {
+      setError('This ticket has already been completed and is locked against status changes.');
       return;
     }
 
@@ -92,15 +116,20 @@ export default function TechStatusScreen({ navigation, route }) {
         Completed: 'completed',
       }[selectedStatus];
 
+      const isFinishing = statusValue === 'completed';
       const ticketTarget = ticketId || ticketCode;
       const ticket = await updateTicket(ticketTarget, {
         status: statusValue,
         workLog: workLog.trim(),
         completionPhotos: uploadedPhotos,
-        ...(statusValue === 'completed' ? { completedAt: new Date() } : {}),
+        ...(isFinishing ? {
+          completedAt: new Date(),
+          completedBy: techId,
+          completedByName: techName,
+        } : {}),
         timelineEntry: {
           title: selectedStatus,
-          subtitle: workLog.trim() || 'Status updated by technician',
+          subtitle: workLog.trim() || `Status updated to ${selectedStatus} by ${techName || 'technician'}`,
           time: new Date().toLocaleString(),
           done: true,
         },
@@ -187,7 +216,9 @@ export default function TechStatusScreen({ navigation, route }) {
               <>
                 {/* Header */}
                 <View style={styles.sheetHeader}>
-                  <Text style={[styles.sheetTitle, { color: themeColors.textPrimary }]}>Update Status</Text>
+                  <Text style={[styles.sheetTitle, { color: themeColors.textPrimary }]}>
+                    {isCompleted ? 'Ticket Completed' : 'Update Status'}
+                  </Text>
                   <Text style={[styles.ticketCode, { color: themeColors.primary }]}>{ticketCode}</Text>
                 </View>
                 {ticketTitle ? (
@@ -196,82 +227,118 @@ export default function TechStatusScreen({ navigation, route }) {
                   </Text>
                 ) : null}
 
-                {/* Radio options container */}
-                <View style={styles.radioContainer}>
-                  {STATUS_OPTIONS.map((status, index) => {
-                    const isSelected = selectedStatus === status;
-                    const isLast = index === STATUS_OPTIONS.length - 1;
-                    return (
-                      <TouchableOpacity
-                        key={status}
-                        style={[
-                          styles.radioRow,
-                          !isLast && styles.radioDivider,
-                          { borderBottomColor: themeColors.border },
-                        ]}
-                        onPress={() => setSelectedStatus(status)}
-                        activeOpacity={0.7}
-                      >
-                        <Text
-                          style={[
-                            styles.radioLabel,
-                            { color: isSelected ? themeColors.primary : themeColors.textPrimary },
-                            isSelected && styles.radioLabelSelected,
-                          ]}
-                        >
-                          {status}
+                {isCompleted ? (
+                  <View style={[styles.completedLockCard, { backgroundColor: themeColors.background, borderColor: `${colors.green}35` }]}>
+                    <Ionicons name="checkmark-circle" size={44} color={colors.green} style={{ marginBottom: 10 }} />
+                    <Text style={[styles.completedLockTitle, { color: themeColors.textPrimary }]}>
+                      Job Finished & Completed
+                    </Text>
+                    <Text style={[styles.completedLockSubtitle, { color: themeColors.textSecondary }]}>
+                      This ticket was marked as Completed and is locked against status modifications.
+                    </Text>
+
+                    <View style={[styles.completedMetaBox, { backgroundColor: themeColors.surface, borderColor: themeColors.border }]}>
+                      <Text style={[styles.completedMetaText, { color: themeColors.textSecondary }]}>
+                        Assigned: <Text style={{ color: themeColors.textPrimary, fontWeight: 'bold' }}>{activeJob?.assignedTechnician || techName || 'Technician'}</Text>
+                      </Text>
+                      {activeJob?.completedAt ? (
+                        <Text style={[styles.completedMetaText, { color: themeColors.textSecondary, marginTop: 4 }]}>
+                          Completed At: <Text style={{ color: themeColors.textPrimary, fontWeight: 'bold' }}>
+                            {activeJob.completedAt?.toDate ? activeJob.completedAt.toDate().toLocaleString() : String(activeJob.completedAt)}
+                          </Text>
                         </Text>
-                        <View
-                          style={[
-                            styles.radioCircle,
-                            { borderColor: isSelected ? themeColors.primary : themeColors.border },
-                            isSelected && { backgroundColor: themeColors.primary },
-                          ]}
-                        >
-                          {isSelected && <View style={styles.radioInnerDot} />}
-                        </View>
-                      </TouchableOpacity>
-                    );
-                  })}
-                </View>
+                      ) : null}
+                      {activeJob?.workLog ? (
+                        <Text style={[styles.completedMetaText, { color: themeColors.textSecondary, marginTop: 4 }]}>
+                          Work Log: <Text style={{ color: themeColors.textPrimary }}>{activeJob.workLog}</Text>
+                        </Text>
+                      ) : null}
+                    </View>
 
-                {/* Work Log / Resolution Notes */}
-                <Text style={[styles.fieldLabel, { color: themeColors.textSecondary }]}>Work Log / Resolution Notes</Text>
-                <TextInput
-                  style={[styles.textArea, { backgroundColor: themeColors.background, borderColor: themeColors.border, color: themeColors.textPrimary }]}
-                  placeholder="Describe what was repaired or inspected..."
-                  placeholderTextColor={themeColors.placeholder}
-                  value={workLog}
-                  onChangeText={setWorkLog}
-                  multiline
-                  numberOfLines={3}
-                  textAlignVertical="top"
-                />
+                    <TouchableOpacity style={styles.submitBtn} onPress={handleCancel}>
+                      <Text style={styles.submitBtnText}>Back to Queue</Text>
+                    </TouchableOpacity>
+                  </View>
+                ) : (
+                  <>
+                    {/* Radio options container */}
+                    <View style={styles.radioContainer}>
+                      {STATUS_OPTIONS.map((status, index) => {
+                        const isSelected = selectedStatus === status;
+                        const isLast = index === STATUS_OPTIONS.length - 1;
+                        return (
+                          <TouchableOpacity
+                            key={status}
+                            style={[
+                              styles.radioRow,
+                              !isLast && styles.radioDivider,
+                              { borderBottomColor: themeColors.border },
+                            ]}
+                            onPress={() => setSelectedStatus(status)}
+                            activeOpacity={0.7}
+                          >
+                            <Text
+                              style={[
+                                styles.radioLabel,
+                                { color: isSelected ? themeColors.primary : themeColors.textPrimary },
+                                isSelected && styles.radioLabelSelected,
+                              ]}
+                            >
+                              {status}
+                            </Text>
+                            <View
+                              style={[
+                                styles.radioCircle,
+                                { borderColor: isSelected ? themeColors.primary : themeColors.border },
+                                isSelected && { backgroundColor: themeColors.primary },
+                              ]}
+                            >
+                              {isSelected && <View style={styles.radioInnerDot} />}
+                            </View>
+                          </TouchableOpacity>
+                        );
+                      })}
+                    </View>
 
-                {/* Attach completion photo */}
-                <PhotoAttachment photos={photos} onChange={setPhotos} />
+                    {/* Work Log / Resolution Notes */}
+                    <Text style={[styles.fieldLabel, { color: themeColors.textSecondary }]}>Work Log / Resolution Notes</Text>
+                    <TextInput
+                      style={[styles.textArea, { backgroundColor: themeColors.background, borderColor: themeColors.border, color: themeColors.textPrimary }]}
+                      placeholder="Describe what was repaired or inspected..."
+                      placeholderTextColor={themeColors.placeholder}
+                      value={workLog}
+                      onChangeText={setWorkLog}
+                      multiline
+                      numberOfLines={3}
+                      textAlignVertical="top"
+                    />
 
-                {error ? <Text style={styles.error}>{error}</Text> : null}
+                    {/* Attach completion photo */}
+                    <PhotoAttachment photos={photos} onChange={setPhotos} />
 
-                {/* Buttons */}
-                <TouchableOpacity
-                  style={styles.submitBtn}
-                  onPress={handleSubmit}
-                  activeOpacity={0.85}
-                  disabled={submitting}
-                >
-                  <Text style={styles.submitBtnText}>
-                    {submitting ? 'Submitting…' : 'Submit Update'}
-                  </Text>
-                </TouchableOpacity>
+                    {error ? <Text style={styles.error}>{error}</Text> : null}
 
-                <TouchableOpacity
-                  style={styles.cancelBtn}
-                  onPress={handleCancel}
-                  activeOpacity={0.7}
-                >
-                  <Text style={styles.cancelBtnText}>Cancel</Text>
-                </TouchableOpacity>
+                    {/* Buttons */}
+                    <TouchableOpacity
+                      style={styles.submitBtn}
+                      onPress={handleSubmit}
+                      activeOpacity={0.85}
+                      disabled={submitting}
+                    >
+                      <Text style={styles.submitBtnText}>
+                        {submitting ? 'Submitting…' : 'Submit Update'}
+                      </Text>
+                    </TouchableOpacity>
+
+                    <TouchableOpacity
+                      style={styles.cancelBtn}
+                      onPress={handleCancel}
+                      activeOpacity={0.7}
+                    >
+                      <Text style={styles.cancelBtnText}>Cancel</Text>
+                    </TouchableOpacity>
+                  </>
+                )}
               </>
             )}
           </ScrollView>
@@ -428,5 +495,36 @@ const styles = StyleSheet.create({
   cancelBtnText: {
     color: colors.textSecondary,
     fontSize: typography.size.sm,
+  },
+  completedLockCard: {
+    alignItems: 'center',
+    paddingVertical: 20,
+    paddingHorizontal: 16,
+    borderRadius: 12,
+    borderWidth: 1,
+    marginTop: 8,
+    marginBottom: 16,
+  },
+  completedLockTitle: {
+    fontSize: typography.size.md,
+    fontWeight: typography.weight.bold,
+    marginBottom: 6,
+  },
+  completedLockSubtitle: {
+    fontSize: typography.size.xs,
+    textAlign: 'center',
+    lineHeight: 18,
+    marginBottom: 16,
+  },
+  completedMetaBox: {
+    width: '100%',
+    padding: 12,
+    borderRadius: 8,
+    borderWidth: 1,
+    marginBottom: 16,
+  },
+  completedMetaText: {
+    fontSize: 12,
+    lineHeight: 18,
   },
 });

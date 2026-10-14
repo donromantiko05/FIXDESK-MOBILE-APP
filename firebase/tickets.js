@@ -14,8 +14,10 @@ import {
   updateDoc,
   arrayUnion,
   runTransaction,
+  deleteDoc,
+  writeBatch,
 } from 'firebase/firestore';
-import { db } from './config';
+import { auth, db } from './config';
 
 // In-memory cache for fast local access
 let localTickets = [];
@@ -122,6 +124,11 @@ export const getTickets = async (scope = {}) => {
 };
 
 export const createTicket = async (ticketData) => {
+  const currentUid = auth.currentUser?.uid || ticketData.reporterId;
+  if (!currentUid) {
+    throw new Error('You must be signed in to submit a ticket.');
+  }
+
   const now = new Date();
   const code = `TCK-${now.getTime()}-${Math.random().toString(36).slice(2, 6).toUpperCase()}`;
   const dateStr = now.toLocaleDateString('en-US', {
@@ -148,8 +155,8 @@ export const createTicket = async (ticketData) => {
     priority: ticketData.priority || 'medium',
     status: ticketData.status || 'unassigned',
     slaTarget: ticketData.slaTarget || '24 hrs',
-    reporter: ticketData.reporter || 'Current User',
-    reporterId: ticketData.reporterId || null,
+    reporter: ticketData.reporter || auth.currentUser?.displayName || 'Employee',
+    reporterId: currentUid,
     equipmentId: ticketData.equipmentId || null,
     equipmentName: ticketData.equipmentName || null,
     filedDate: dateStr,
@@ -205,12 +212,24 @@ export const updateTicket = async (idOrCode, changes = {}) => {
     ticketRef = ticketSnap.ref;
   }
 
+  const prior = ticketSnap.data();
+
+  // Guard: Lock completed tickets against ordinary status changes or reassignment
+  const isCurrentlyCompleted = ['completed', 'resolved'].includes(String(prior.status || '').toLowerCase());
+  if (isCurrentlyCompleted) {
+    if (changes.status && changes.status !== prior.status) {
+      throw new Error('This ticket has already been marked as Completed and is locked against status changes.');
+    }
+    if (changes.assignedTo && changes.assignedTo !== prior.assignedTo) {
+      throw new Error('Completed tickets cannot be reassigned.');
+    }
+  }
+
   const { timelineEntry, ...fields } = changes;
   const update = { ...fields, updatedAt: serverTimestamp() };
   if (timelineEntry) update.timeline = arrayUnion(timelineEntry);
   await updateDoc(ticketRef, update);
 
-  const prior = ticketSnap.data();
   const updatedTicket = {
     ...prior,
     id: ticketSnap.id,
@@ -223,6 +242,46 @@ export const updateTicket = async (idOrCode, changes = {}) => {
   );
   notifyListeners();
   return updatedTicket;
+};
+
+export const deleteTicket = async (idOrCode) => {
+  let ticketRef = doc(db, 'tickets', String(idOrCode));
+  let ticketSnap = await getDoc(ticketRef);
+  if (!ticketSnap.exists()) {
+    const match = await getDocs(
+      query(collection(db, 'tickets'), where('code', '==', String(idOrCode)), limit(1))
+    );
+    if (match.empty) throw new Error('Ticket not found.');
+    ticketSnap = match.docs[0];
+    ticketRef = ticketSnap.ref;
+  }
+
+  await deleteDoc(ticketRef);
+  const targetId = ticketSnap.id;
+  const targetCode = ticketSnap.data()?.code;
+  localTickets = localTickets.filter((t) => t.id !== targetId && t.code !== targetCode);
+  notifyListeners();
+  return true;
+};
+
+export const deleteCompletedTickets = async (ticketIds = []) => {
+  if (!Array.isArray(ticketIds) || !ticketIds.length) return 0;
+
+  let totalDeleted = 0;
+  for (let i = 0; i < ticketIds.length; i += 450) {
+    const chunk = ticketIds.slice(i, i + 450);
+    const batch = writeBatch(db);
+    chunk.forEach((id) => {
+      batch.delete(doc(db, 'tickets', String(id)));
+    });
+    await batch.commit();
+    totalDeleted += chunk.length;
+  }
+
+  const idSet = new Set(ticketIds.map(String));
+  localTickets = localTickets.filter((t) => !idSet.has(String(t.id)) && !idSet.has(String(t.code)));
+  notifyListeners();
+  return totalDeleted;
 };
 
 const ACTIVE_WORKLOAD_STATUSES = ['assigned', 'accepted', 'in_progress', 'parts_ordered', 'on_hold'];
