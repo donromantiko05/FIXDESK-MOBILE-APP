@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import {
   View,
   Text,
+  Image,
   StyleSheet,
   ScrollView,
   KeyboardAvoidingView,
@@ -63,9 +64,11 @@ export default function LoginScreen({ navigation }) {
         >
           {/* Logo + title */}
           <View style={styles.header}>
-            <View style={styles.logo}>
-              <Text style={styles.logoText}>FD</Text>
-            </View>
+            <Image
+              source={require('../assets/fd-logo.png')}
+              style={styles.logoImage}
+              resizeMode="contain"
+            />
             <Text style={styles.title}>FIXDESK</Text>
             <Text style={styles.subtitle}>Corporate Facilities Maintenance</Text>
           </View>
@@ -118,18 +121,15 @@ const styles = StyleSheet.create({
   flex: { flex: 1 },
   content: { paddingHorizontal: 24, paddingTop: 32, paddingBottom: 24 },
   header: { alignItems: 'center', marginBottom: 32 },
-  logo: {
-    width: 48,
-    height: 48,
-    borderRadius: 10,
-    backgroundColor: colors.primary,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  logoText: {
-    color: colors.white,
-    fontSize: typography.size.lg,
-    fontWeight: typography.weight.bold,
+  logoImage: {
+    width: 68,
+    height: 68,
+    borderRadius: 16,
+    shadowColor: colors.primary,
+    shadowOffset: { width: 0, height: 4 },
+    shadowOpacity: 0.18,
+    shadowRadius: 8,
+    elevation: 4,
   },
   title: {
     marginTop: 14,

@@ -1,7 +1,8 @@
-import { View, Text, ActivityIndicator } from 'react-native';
+import { useEffect, useState } from 'react';
 import { createNativeStackNavigator } from '@react-navigation/native-stack';
 import colors from '../constants/colors';
 import useAuth from '../hooks/useAuth';
+import AppSplashScreen from '../components/AppSplashScreen';
 import LoginScreen from '../screens/LoginScreen';
 import SignUpScreen from '../screens/SignUpScreen';
 import ForgotPasswordScreen from '../screens/ForgotPasswordScreen';
@@ -28,16 +29,17 @@ const Stack = createNativeStackNavigator();
 
 export default function StackNavigator() {
   const { user, loading } = useAuth();
+  const [showSplash, setShowSplash] = useState(true);
 
-  if (loading) {
-    return (
-      <View style={{ flex: 1, justifyContent: 'center', alignItems: 'center', backgroundColor: colors.background }}>
-        <View style={{ width: 64, height: 64, borderRadius: 16, backgroundColor: colors.primary, alignItems: 'center', justifyContent: 'center', marginBottom: 16 }}>
-          <Text style={{ color: colors.white, fontSize: 24, fontWeight: 'bold' }}>FD</Text>
-        </View>
-        <ActivityIndicator size="large" color={colors.primary} />
-      </View>
-    );
+  useEffect(() => {
+    const timer = setTimeout(() => {
+      setShowSplash(false);
+    }, 1800);
+    return () => clearTimeout(timer);
+  }, []);
+
+  if (loading || showSplash) {
+    return <AppSplashScreen />;
   }
 
   return (
